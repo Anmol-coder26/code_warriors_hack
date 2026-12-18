@@ -4,23 +4,33 @@
 
 @layer base {
   :root {
-    --fl-bg: #090b10;
-    --fl-sidebar: #0c0f17;
-    --fl-surface: #0f131c;
-    --fl-surface-inset: #090b10;
-    --fl-border: rgba(30, 41, 59, 0.9);
-    --fl-text: #e2e8f0;
-    --fl-text-muted: #94a3b8;
+    --fl-bg: #0c0d10;
+    --fl-rail: #101217;
+    --fl-surface: #14171d;
+    --fl-surface-elevated: #1a1e26;
+    --fl-inset: #0a0b0e;
+    --fl-border: #242832;
+    --fl-border-strong: #323846;
+    --fl-text: #eceef2;
+    --fl-text-secondary: #b4bac5;
+    --fl-text-muted: #7d8594;
+    --fl-accent: #5b8def;
+    --fl-accent-hover: #719ef5;
   }
 
   html.light {
-    --fl-bg: #f8fafc;
-    --fl-sidebar: #ffffff;
+    --fl-bg: #f6f6f3;
+    --fl-rail: #ffffff;
     --fl-surface: #ffffff;
-    --fl-surface-inset: #f1f5f9;
-    --fl-border: #cbd5e1;
-    --fl-text: #0f172a;
-    --fl-text-muted: #475569;
+    --fl-surface-elevated: #f1f0ec;
+    --fl-inset: #faf9f6;
+    --fl-border: #e1dfd8;
+    --fl-border-strong: #c8c5bc;
+    --fl-text: #16181d;
+    --fl-text-secondary: #3f4450;
+    --fl-text-muted: #68707e;
+    --fl-accent: #2c64d8;
+    --fl-accent-hover: #2151b8;
     color-scheme: light;
   }
 
@@ -32,49 +42,58 @@
   body {
     background-color: var(--fl-bg);
     color: var(--fl-text);
-    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto,
+    font-family: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
       sans-serif;
+    letter-spacing: -0.005em;
   }
 
-  html.light .bg-\[\#090b10\] {
-    background-color: #f8fafc !important;
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+      monospace;
   }
-  html.light .bg-\[\#0c0f17\] {
-    background-color: #ffffff !important;
+
+  html.light .bg-\[\#090b10\],
+  html.light .bg-\[\#0c0d10\],
+  html.light .bg-\[\#0a0b0e\] {
+    background-color: var(--fl-inset) !important;
+  }
+  html.light .bg-\[\#0c0f17\],
+  html.light .bg-\[\#101217\] {
+    background-color: var(--fl-rail) !important;
   }
   html.light .bg-\[\#0f131c\],
-  html.light .bg-\[\#0f131c\]\/50,
-  html.light .bg-\[\#0f131c\]\/60 {
-    background-color: #ffffff !important;
-  }
-  html.light .bg-\[\#0b0e16\]\/95 {
-    background-color: rgba(255, 255, 255, 0.95) !important;
+  html.light .bg-\[\#14171d\],
+  html.light .bg-\[\#1a1e26\] {
+    background-color: var(--fl-surface) !important;
   }
   html.light .bg-slate-950,
   html.light .bg-slate-900,
   html.light .bg-slate-900\/90 {
-    background-color: #f1f5f9 !important;
+    background-color: var(--fl-surface-elevated) !important;
   }
   html.light .bg-slate-800,
   html.light .bg-slate-800\/80 {
-    background-color: #e2e8f0 !important;
+    background-color: #e6e4dd !important;
   }
   html.light .border-slate-800,
   html.light .border-slate-800\/90,
   html.light .border-slate-800\/80,
-  html.light .border-slate-700 {
-    border-color: #cbd5e1 !important;
+  html.light .border-slate-700,
+  html.light .border-\[\#242832\] {
+    border-color: var(--fl-border) !important;
   }
   html.light .text-slate-100,
   html.light .text-slate-200 {
-    color: #0f172a !important;
+    color: var(--fl-text) !important;
   }
   html.light .text-slate-300 {
-    color: #334155 !important;
+    color: var(--fl-text-secondary) !important;
   }
   html.light .text-slate-400,
   html.light .text-slate-500 {
-    color: #64748b !important;
+    color: var(--fl-text-muted) !important;
   }
 
   ::-webkit-scrollbar {
@@ -85,7 +104,7 @@
     background: var(--fl-bg);
   }
   ::-webkit-scrollbar-thumb {
-    background: #334155;
+    background: var(--fl-border-strong);
     border-radius: 9999px;
   }
 }

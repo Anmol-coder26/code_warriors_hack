@@ -4,7 +4,8 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { LoadingState } from "./components/ui/Primitives";
 import { ToastProvider, useToast } from "./components/ui/Toast";
-import { OverviewPage } from "./pages/OverviewPage";
+import type { ContextTabId } from "./components/workbench/WorkbenchContextPanel";
+import { WorkbenchPage } from "./pages/WorkbenchPage";
 import type {
   AgentSession,
   ExperimentName,
@@ -17,66 +18,50 @@ import type {
   WorkflowConfig,
 } from "./types";
 
-const DemoGuidePage = lazy(() =>
-  import("./pages/DemoGuidePage").then((m) => ({ default: m.DemoGuidePage }))
+const FindingsPage = lazy(() =>
+  import("./pages/FindingsPage").then((m) => ({ default: m.FindingsPage }))
 );
 const WorkflowsPage = lazy(() =>
   import("./pages/WorkflowsPage").then((m) => ({ default: m.WorkflowsPage }))
 );
-const ExperimentsPage = lazy(() =>
-  import("./pages/ExperimentsPage").then((m) => ({ default: m.ExperimentsPage }))
-);
-const ComparisonPage = lazy(() =>
-  import("./pages/ComparisonPage").then((m) => ({ default: m.ComparisonPage }))
-);
-const InvestigationsPage = lazy(() =>
-  import("./pages/InvestigationsPage").then((m) => ({ default: m.InvestigationsPage }))
-);
-const RunHistoryPage = lazy(() =>
-  import("./pages/RunHistoryPage").then((m) => ({ default: m.RunHistoryPage }))
-);
-const EvidenceLibraryPage = lazy(() =>
-  import("./pages/EvidenceLibraryPage").then((m) => ({ default: m.EvidenceLibraryPage }))
-);
-const ReportsPage = lazy(() =>
-  import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage }))
+const HistoryPage = lazy(() =>
+  import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage }))
 );
 const SettingsPage = lazy(() =>
   import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
 );
 
 const PREFS_STORAGE_KEY = "faultline_ui_preferences_v1";
-const NAV_STORAGE_KEY = "faultline_nav_state_v1";
+const NAV_STORAGE_KEY = "faultline_nav_state_v2";
 
-const VALID_PAGES: PageId[] = [
-  "overview",
-  "demo",
-  "workflows",
-  "experiments",
-  "compare",
-  "investigations",
-  "history",
-  "evidence",
-  "reports",
-  "settings",
-];
+const VALID_PAGES: PageId[] = ["investigate", "findings", "workflows", "history", "settings"];
 
-function loadNavState(): { page: PageId; selectedRunId: string | null } {
+function loadNavState(): {
+  page: PageId;
+  selectedRunId: string | null;
+  selectedSessionId: string | null;
+} {
   try {
     const raw = window.sessionStorage.getItem(NAV_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { page?: string; selectedRunId?: string | null };
+      const parsed = JSON.parse(raw) as {
+        page?: string;
+        selectedRunId?: string | null;
+        selectedSessionId?: string | null;
+      };
       if (parsed.page && VALID_PAGES.includes(parsed.page as PageId)) {
         return {
           page: parsed.page as PageId,
           selectedRunId: typeof parsed.selectedRunId === "string" ? parsed.selectedRunId : null,
+          selectedSessionId:
+            typeof parsed.selectedSessionId === "string" ? parsed.selectedSessionId : null,
         };
       }
     }
   } catch {
     // ignore storage errors
   }
-  return { page: "overview", selectedRunId: null };
+  return { page: "investigate", selectedRunId: null, selectedSessionId: null };
 }
 
 function loadPreferences(): UserPreferences {
@@ -86,7 +71,7 @@ function loadPreferences(): UserPreferences {
       const parsed = JSON.parse(raw) as Partial<UserPreferences>;
       return {
         theme: parsed.theme === "light" ? "light" : "dark",
-        defaultWorkflowId: parsed.defaultWorkflowId || "ordering_sandbox",
+        defaultWorkflowId: typeof parsed.defaultWorkflowId === "string" ? parsed.defaultWorkflowId : "",
         defaultSandboxMode: parsed.defaultSandboxMode === "protected" ? "protected" : "vulnerable",
       };
     }
@@ -95,7 +80,7 @@ function loadPreferences(): UserPreferences {
   }
   return {
     theme: "dark",
-    defaultWorkflowId: "ordering_sandbox",
+    defaultWorkflowId: "",
     defaultSandboxMode: "vulnerable",
   };
 }
@@ -118,6 +103,12 @@ function FaultlineWorkspace() {
   const [sessions, setSessions] = useState<AgentSession[]>([]);
 
   const [selectedRunId, setSelectedRunId] = useState<string | null>(initialNav.current.selectedRunId);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
+    initialNav.current.selectedSessionId
+  );
+  const [initialContextTab, setInitialContextTab] = useState<ContextTabId | undefined>(undefined);
+  const [workbenchResetNonce, setWorkbenchResetNonce] = useState<number>(0);
+
   const [launchWorkflowId, setLaunchWorkflowId] = useState(preferences.defaultWorkflowId);
   const [launchMode, setLaunchMode] = useState<SandboxMode>(preferences.defaultSandboxMode);
   const [launchExperiment, setLaunchExperiment] =
@@ -130,14 +121,13 @@ function FaultlineWorkspace() {
     try {
       window.sessionStorage.setItem(
         NAV_STORAGE_KEY,
-        JSON.stringify({ page: currentPage, selectedRunId })
+        JSON.stringify({ page: currentPage, selectedRunId, selectedSessionId })
       );
     } catch {
       // ignore storage errors
     }
-  }, [currentPage, selectedRunId]);
+  }, [currentPage, selectedRunId, selectedSessionId]);
 
-  // Sync theme class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (preferences.theme === "light") {
@@ -199,24 +189,43 @@ function FaultlineWorkspace() {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
 
-  const handleSelectRun = useCallback((runId: string, destination: PageId = "experiments") => {
+  const handleOpenRunInWorkbench = useCallback((runId: string, tab: ContextTabId = "inspector") => {
     setSelectedRunId(runId);
-    setCurrentPage(destination);
+    setSelectedSessionId(null);
+    setInitialContextTab(tab);
+    setCurrentPage("investigate");
   }, []);
 
-  const handleLaunchWorkflow = useCallback(
+  const handleOpenSessionInWorkbench = useCallback((sessionId: string) => {
+    setSelectedSessionId(sessionId);
+    setSelectedRunId(null);
+    setInitialContextTab("inspector");
+    setCurrentPage("investigate");
+  }, []);
+
+  const handleStartExperimentPreset = useCallback(
     (
       workflowId: string,
-      mode: SandboxMode = preferences.defaultSandboxMode,
-      exp: ExperimentName = "post_commit_response_loss"
+      exp: ExperimentName = "post_commit_response_loss",
+      mode: SandboxMode = preferences.defaultSandboxMode
     ) => {
       setLaunchWorkflowId(workflowId);
-      setLaunchMode(mode);
       setLaunchExperiment(exp);
-      setCurrentPage("experiments");
+      setLaunchMode(mode);
+      setSelectedRunId(null);
+      setSelectedSessionId(null);
+      setWorkbenchResetNonce((n) => n + 1);
+      setCurrentPage("investigate");
     },
     [preferences.defaultSandboxMode]
   );
+
+  const handleNewInvestigation = useCallback(() => {
+    setSelectedRunId(null);
+    setSelectedSessionId(null);
+    setWorkbenchResetNonce((n) => n + 1);
+    setCurrentPage("investigate");
+  }, []);
 
   const handleToggleTheme = useCallback(() => {
     setPreferences((prev) => ({
@@ -229,14 +238,17 @@ function FaultlineWorkspace() {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
 
+  const failedCount = runs.filter((r) => r.verification?.status === "failed").length;
+
   return (
-    <div className="flex min-h-screen bg-[#090b10] text-slate-100">
+    <div className="flex min-h-screen bg-[#0c0d10] text-slate-100">
       <Sidebar
         currentPage={currentPage}
         onNavigate={setCurrentPage}
         health={health}
         backendReachable={backendReachable}
         runsCount={runs.length}
+        failedCount={failedCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -249,28 +261,28 @@ function FaultlineWorkspace() {
           theme={preferences.theme}
           onToggleTheme={handleToggleTheme}
           onRefresh={() => void loadWorkspaceData()}
-          onNewInvestigation={() => setCurrentPage("investigations")}
+          onNewInvestigation={handleNewInvestigation}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
         {connectionError && (
           <div
             role="alert"
-            className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-950/35 px-4 py-2.5 text-xs text-red-200 sm:mx-6"
+            className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-3 rounded border border-red-500/40 bg-red-950/30 px-4 py-2 text-xs text-red-200 sm:mx-6"
           >
             <span>{connectionError}</span>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setCurrentPage("demo")}
-                className="rounded border border-amber-400/50 bg-amber-950/60 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-900/60"
+                onClick={() => setCurrentPage("investigate")}
+                className="rounded border border-amber-400/50 bg-amber-950/50 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-900/50"
               >
-                Open Demo Recovery
+                Open Workbench Recovery
               </button>
               <button
                 type="button"
                 onClick={() => void loadWorkspaceData()}
-                className="rounded border border-red-400/50 bg-red-950/60 px-2.5 py-1 font-medium text-red-100 hover:bg-red-900/60"
+                className="rounded border border-red-400/50 bg-red-950/50 px-2.5 py-1 font-medium text-red-100 hover:bg-red-900/50"
               >
                 Retry Connection
               </button>
@@ -278,89 +290,56 @@ function FaultlineWorkspace() {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6">
-          <div className="mx-auto max-w-7xl">
-            {currentPage === "overview" && (
-              <OverviewPage
+        <main className="flex-1 p-4 sm:p-5">
+          <div className="mx-auto max-w-[1440px]">
+            {currentPage === "investigate" && (
+              <WorkbenchPage
                 health={health}
+                backendReachable={backendReachable}
                 workflows={workflows}
                 experiments={experiments}
                 runs={runs}
                 sessions={sessions}
-                onNavigate={setCurrentPage}
-                onSelectRun={handleSelectRun}
-                onStartPreset={(wfId, exp, mode) => handleLaunchWorkflow(wfId, mode, exp)}
+                initialWorkflowId={launchWorkflowId}
+                initialMode={launchMode}
+                initialExperiment={launchExperiment}
+                selectedRunId={selectedRunId}
+                selectedSessionId={selectedSessionId}
+                initialContextTab={initialContextTab}
+                resetNonce={workbenchResetNonce}
+                onSelectRunId={setSelectedRunId}
+                onSelectSessionId={setSelectedSessionId}
+                onRunsChanged={handleRunsChanged}
+                onRetryConnection={() => void loadWorkspaceData()}
               />
             )}
 
             <Suspense fallback={<LoadingState label="Loading workspace..." />}>
-              {currentPage === "demo" && (
-                <DemoGuidePage
-                  runs={runs}
+              {currentPage === "findings" && (
+                <FindingsPage
                   workflows={workflows}
-                  backendReachable={backendReachable}
-                  onRetryConnection={() => void loadWorkspaceData()}
-                  onRunsChanged={handleRunsChanged}
-                  onSelectRun={handleSelectRun}
-                  onNavigate={setCurrentPage}
+                  experiments={experiments}
+                  runs={runs}
+                  onOpenRun={handleOpenRunInWorkbench}
+                  onStartExperiment={handleStartExperimentPreset}
                 />
               )}
 
               {currentPage === "workflows" && (
-                <WorkflowsPage workflows={workflows} onLaunchWorkflow={handleLaunchWorkflow} />
-              )}
-
-              {currentPage === "experiments" && (
-                <ExperimentsPage
+                <WorkflowsPage
                   workflows={workflows}
-                  experiments={experiments}
-                  initialWorkflowId={launchWorkflowId}
-                  initialMode={launchMode}
-                  initialExperiment={launchExperiment}
-                  selectedRunId={selectedRunId}
-                  onSelectRunId={setSelectedRunId}
-                  onRunsChanged={handleRunsChanged}
-                  onNavigate={setCurrentPage}
-                />
-              )}
-
-              {currentPage === "compare" && (
-                <ComparisonPage
-                  workflows={workflows}
-                  runs={runs}
-                  onRunsChanged={handleRunsChanged}
-                  onOpenRun={handleSelectRun}
-                />
-              )}
-
-              {currentPage === "investigations" && (
-                <InvestigationsPage
-                  health={health}
-                  workflows={workflows}
-                  sessions={sessions}
-                  onRunsChanged={handleRunsChanged}
-                  onSelectRun={handleSelectRun}
+                  onLaunchWorkflow={(wfId, mode, exp) =>
+                    handleStartExperimentPreset(wfId, exp, mode)
+                  }
                 />
               )}
 
               {currentPage === "history" && (
-                <RunHistoryPage runs={runs} onSelectRun={handleSelectRun} />
-              )}
-
-              {currentPage === "evidence" && (
-                <EvidenceLibraryPage
+                <HistoryPage
                   runs={runs}
-                  workflows={workflows}
-                  selectedRunId={selectedRunId}
-                  onSelectRunId={setSelectedRunId}
-                />
-              )}
-
-              {currentPage === "reports" && (
-                <ReportsPage
-                  runs={runs}
-                  selectedRunId={selectedRunId}
-                  onSelectRunId={setSelectedRunId}
+                  sessions={sessions}
+                  onOpenRun={handleOpenRunInWorkbench}
+                  onOpenSession={handleOpenSessionInWorkbench}
                 />
               )}
 

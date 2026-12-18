@@ -19,7 +19,7 @@ export function Card({
   return (
     <section
       {...rest}
-      className={`rounded-lg border border-slate-800/90 bg-[#0f131c] p-5 ${className}`}
+      className={`rounded border border-[#242832] bg-[#14171d] p-4 ${className}`}
     >
       {children}
     </section>
@@ -30,13 +30,13 @@ type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 border border-transparent",
+    "bg-[#5b8def] text-white font-semibold hover:bg-[#497ce0] border border-transparent",
   secondary:
-    "border border-slate-700 bg-slate-900 text-slate-200 font-medium hover:border-slate-500 hover:bg-slate-800",
+    "border border-[#323846] bg-[#1a1e26] text-slate-200 font-medium hover:border-slate-500 hover:text-white",
   ghost:
-    "border border-transparent text-slate-300 hover:bg-slate-800/70 hover:text-slate-100",
+    "border border-transparent text-slate-300 hover:bg-[#1a1e26] hover:text-slate-100",
   danger:
-    "border border-red-500/40 bg-red-950/40 text-red-200 font-medium hover:bg-red-950/70",
+    "border border-red-500/40 bg-red-950/35 text-red-200 font-medium hover:bg-red-950/60",
 };
 
 export function Button({
@@ -50,7 +50,7 @@ export function Button({
   return (
     <button
       {...rest}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition focus:outline-none focus:ring-2 focus:ring-sky-500/60 disabled:opacity-50 disabled:cursor-not-allowed ${BUTTON_VARIANTS[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded px-3 py-1.5 text-xs transition focus:outline-none focus:ring-1 focus:ring-[#5b8def] disabled:opacity-50 disabled:cursor-not-allowed ${BUTTON_VARIANTS[variant]} ${className}`}
     >
       {children}
     </button>

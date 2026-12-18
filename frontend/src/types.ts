@@ -33,15 +33,10 @@ export interface UserPreferences {
 }
 
 export type PageId =
-  | "overview"
-  | "demo"
+  | "investigate"
+  | "findings"
   | "workflows"
-  | "experiments"
-  | "compare"
-  | "investigations"
   | "history"
-  | "evidence"
-  | "reports"
   | "settings";
 
 export interface HealthResponse {

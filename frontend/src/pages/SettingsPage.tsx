@@ -123,20 +123,17 @@ export function SettingsPage({
               onChange={(e) =>
                 updatePref(
                   { defaultWorkflowId: e.target.value },
-                  `Default workflow set to ${e.target.value}`
+                  `Default workflow set to ${e.target.value || "auto"}`
                 )
               }
               className="w-full rounded border border-slate-700 bg-[#090b10] px-2.5 py-2 text-slate-100"
             >
-              {workflows.length === 0 ? (
-                <option value="ordering_sandbox">ordering_sandbox</option>
-              ) : (
-                workflows.map((w) => (
-                  <option key={w.workflow_id} value={w.workflow_id}>
-                    {w.name} ({w.workflow_id})
-                  </option>
-                ))
-              )}
+              <option value="">Auto (first discovered workflow)</option>
+              {workflows.map((w) => (
+                <option key={w.workflow_id} value={w.workflow_id}>
+                  {w.name} ({w.workflow_id})
+                </option>
+              ))}
             </select>
           </div>
           <div>

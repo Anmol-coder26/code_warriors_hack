@@ -89,8 +89,8 @@ export function WorkflowsPage({ workflows, onLaunchWorkflow }: WorkflowsPageProp
                 onClick={() =>
                   onLaunchWorkflow(
                     selected.workflow_id,
-                    "vulnerable",
-                    "post_commit_response_loss"
+                    selected.supported_modes[0] ?? "vulnerable",
+                    selected.supported_faults[0] ?? "post_commit_response_loss"
                   )
                 }
                 className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"

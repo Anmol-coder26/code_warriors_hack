@@ -2,14 +2,9 @@ import type { ReactNode } from "react";
 import type { HealthResponse, PageId } from "../types";
 import {
   IconActivity,
-  IconBot,
   IconClose,
-  IconColumns,
-  IconEvidence,
   IconHistory,
   IconPlay,
-  IconPresentation,
-  IconReport,
   IconSettings,
   IconShield,
   IconWorkflow,
@@ -21,20 +16,16 @@ interface SidebarProps {
   health: HealthResponse | null;
   backendReachable: boolean;
   runsCount: number;
+  failedCount: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
 
 const NAV_ITEMS: { id: PageId; label: string; icon: ReactNode }[] = [
-  { id: "overview", label: "Overview", icon: <IconActivity className="h-4 w-4" /> },
-  { id: "demo", label: "3-Min Demo Guide", icon: <IconPresentation className="h-4 w-4" /> },
+  { id: "investigate", label: "Investigate", icon: <IconPlay className="h-4 w-4" /> },
+  { id: "findings", label: "Findings", icon: <IconActivity className="h-4 w-4" /> },
   { id: "workflows", label: "Workflows", icon: <IconWorkflow className="h-4 w-4" /> },
-  { id: "experiments", label: "Experiments", icon: <IconPlay className="h-4 w-4" /> },
-  { id: "compare", label: "Compare Modes", icon: <IconColumns className="h-4 w-4" /> },
-  { id: "investigations", label: "Investigations", icon: <IconBot className="h-4 w-4" /> },
-  { id: "history", label: "Run History", icon: <IconHistory className="h-4 w-4" /> },
-  { id: "evidence", label: "Evidence Library", icon: <IconEvidence className="h-4 w-4" /> },
-  { id: "reports", label: "Reports", icon: <IconReport className="h-4 w-4" /> },
+  { id: "history", label: "History", icon: <IconHistory className="h-4 w-4" /> },
   { id: "settings", label: "Settings", icon: <IconSettings className="h-4 w-4" /> },
 ];
 
@@ -44,22 +35,23 @@ export function Sidebar({
   health,
   backendReachable,
   runsCount,
+  failedCount,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
   const navContent = (
-    <div className="flex h-full flex-col justify-between bg-[#0c0f17] border-r border-slate-800/80">
+    <div className="flex h-full flex-col justify-between border-r border-[#242832] bg-[#101217]">
       <div>
-        <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-4">
+        <div className="flex items-center justify-between border-b border-[#242832] px-4 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-400">
+            <div className="flex h-7 w-7 items-center justify-center rounded border border-[#5b8def]/40 bg-[#5b8def]/10 text-[#5b8def]">
               <IconShield className="h-4 w-4" />
             </div>
             <div>
-              <div className="font-mono text-sm font-bold tracking-wider text-slate-100">
+              <div className="font-mono text-[13px] font-bold tracking-wider text-slate-100">
                 FAULTLINE
               </div>
-              <div className="text-[11px] text-slate-500">Resilience Platform</div>
+              <div className="text-[11px] text-slate-500">Failure Investigation</div>
             </div>
           </div>
           <button
@@ -83,18 +75,23 @@ export function Sidebar({
                   onNavigate(item.id);
                   onCloseMobile();
                 }}
-                className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[13px] font-medium transition ${
+                className={`flex w-full items-center justify-between rounded px-2.5 py-2 text-left text-[13px] font-medium transition ${
                   active
-                    ? "bg-slate-800/80 text-slate-100 border border-slate-700/70"
-                    : "text-slate-400 border border-transparent hover:bg-slate-900 hover:text-slate-200"
+                    ? "border border-[#323846] bg-[#1a1e26] text-slate-100"
+                    : "border border-transparent text-slate-400 hover:bg-[#14171d] hover:text-slate-200"
                 }`}
               >
                 <span className="flex items-center gap-2.5">
-                  <span className={active ? "text-sky-400" : "text-slate-500"}>{item.icon}</span>
+                  <span className={active ? "text-[#5b8def]" : "text-slate-500"}>{item.icon}</span>
                   <span>{item.label}</span>
                 </span>
+                {item.id === "findings" && failedCount > 0 && (
+                  <span className="rounded border border-red-500/35 bg-red-500/10 px-1.5 py-0.5 font-mono text-[10px] text-red-300 tabular-nums">
+                    {failedCount}
+                  </span>
+                )}
                 {item.id === "history" && runsCount > 0 && (
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                  <span className="rounded border border-[#242832] bg-[#0a0b0e] px-1.5 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
                     {runsCount}
                   </span>
                 )}
@@ -104,11 +101,11 @@ export function Sidebar({
         </nav>
       </div>
 
-      {/* Bottom Sidebar: Real Backend Status, Mode, Version */}
-      <div className="border-t border-slate-800/80 p-3.5 text-xs space-y-2.5">
-        <div className="rounded-md border border-slate-800/90 bg-[#090b10] p-2.5 space-y-1.5">
+      {/* Bottom Diagnostics Strip */}
+      <div className="border-t border-[#242832] p-3 text-xs space-y-2">
+        <div className="rounded border border-[#242832] bg-[#0a0b0e] p-2.5 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-500">Backend API</span>
+            <span className="text-[11px] text-slate-500">Backend</span>
             <span
               className={`inline-flex items-center gap-1.5 font-mono text-[11px] ${
                 backendReachable ? "text-emerald-400" : "text-red-400"
@@ -133,15 +130,15 @@ export function Sidebar({
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-500">Execution Mode</span>
+            <span className="text-[11px] text-slate-500">Planner</span>
             <span className="font-mono text-[11px] text-slate-300">
               {health?.execution_mode ?? "unknown"}
             </span>
           </div>
         </div>
-        <div className="flex items-center justify-between px-1 text-[11px] text-slate-500 font-mono">
-          <span>API v0.2.0</span>
+        <div className="flex items-center justify-between px-1 font-mono text-[10px] text-slate-500">
           <span>Loopback Only</span>
+          <span>v0.2.0</span>
         </div>
       </div>
     </div>
@@ -149,10 +146,8 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop sidebar */}
-      <aside className="hidden w-60 shrink-0 lg:block">{navContent}</aside>
+      <aside className="hidden w-56 shrink-0 lg:block">{navContent}</aside>
 
-      {/* Mobile slide-over drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
@@ -160,7 +155,7 @@ export function Sidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 w-64 max-w-[80vw]">{navContent}</div>
+          <div className="relative z-10 w-60 max-w-[80vw]">{navContent}</div>
         </div>
       )}
     </>
