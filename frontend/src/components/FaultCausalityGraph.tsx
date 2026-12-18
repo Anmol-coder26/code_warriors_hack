@@ -449,7 +449,7 @@ export function FaultCausalityGraph({
       </div>
 
       {/* Connected Stage Chain */}
-      <div className={compact ? "space-y-1.5" : "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"}>
+      <div className={compact ? "space-y-1.5" : "grid grid-cols-1 gap-2 sm:grid-cols-2"}>
         {nodes.map((node, index) => {
           const isSelected = activeNode?.id === node.id;
           const badge = EPISTEMOLOGY_BADGE[node.epistemology];
@@ -463,8 +463,8 @@ export function FaultCausalityGraph({
                 TONE_BORDER[node.tone]
               } ${isSelected ? "ring-1 ring-[#5b8def]" : "hover:border-[#323846]"}`}
             >
-              <div className="flex items-center justify-between gap-1 font-mono text-[10px]">
-                <span className="font-semibold text-slate-300 truncate">
+              <div className="flex items-start justify-between gap-2 font-mono text-[10px]">
+                <span className="font-semibold text-slate-300 leading-tight">
                   {index + 1}. {node.title}
                 </span>
                 <span className="shrink-0 text-slate-500">{formatIsoTime(node.timestamp)}</span>

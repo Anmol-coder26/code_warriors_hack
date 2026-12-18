@@ -156,7 +156,7 @@ export function InvariantInspector({
                 ? `One logical operation must create between ${verification.expected_min_count} and ${verification.expected_max_count} record(s).`
                 : "No invariant metadata available for this workflow.")}
           </div>
-          <div className="mt-1.5 font-mono text-[11px] text-sky-300">
+          <div className="mt-1.5 font-mono text-[11px] text-sky-300 break-all">
             ID: {verification?.invariant ?? spec?.invariant_id ?? "unavailable"}
           </div>
         </div>
