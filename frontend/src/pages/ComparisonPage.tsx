@@ -499,6 +499,14 @@ export function ComparisonPage({
                               rec.order_id ??
                                 rec.reservation_id ??
                                 rec.id ??
+                                Object.entries(rec).find(
+                                  ([k, v]) =>
+                                    k.endsWith("_id") &&
+                                    k !== "run_id" &&
+                                    k !== "logical_operation_id" &&
+                                    v !== undefined &&
+                                    v !== null
+                                )?.[1] ??
                                 JSON.stringify(rec).slice(0, 64)
                             )}
                           </span>

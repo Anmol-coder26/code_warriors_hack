@@ -2,6 +2,21 @@ import { evidenceFileUrl } from "../api";
 import { StatusBadge } from "./StatusBadge";
 import type { EvidenceItem, RunRecord, WorkflowConfig, WorkflowEvent } from "../types";
 
+function extractRecordId(rec: Record<string, unknown>): string {
+  const preferred = rec.order_id ?? rec.reservation_id ?? rec.id;
+  if (preferred !== undefined && preferred !== null) return String(preferred);
+  const dynamicId = Object.entries(rec).find(
+    ([k, v]) =>
+      k.endsWith("_id") &&
+      k !== "run_id" &&
+      k !== "logical_operation_id" &&
+      v !== undefined &&
+      v !== null
+  );
+  if (dynamicId) return String(dynamicId[1]);
+  return JSON.stringify(rec).slice(0, 64);
+}
+
 interface InvariantInspectorProps {
   run: RunRecord;
   workflow: WorkflowConfig | null;
@@ -206,7 +221,7 @@ export function InvariantInspector({
             <div className="mt-1 space-y-0.5 font-mono text-[11px] text-slate-200">
               {oracleRecords.map((rec, i) => (
                 <div key={i}>
-                  #{i + 1}: {String(rec.order_id ?? rec.reservation_id ?? rec.id ?? "record")}
+                  #{i + 1}: {extractRecordId(rec)}
                 </div>
               ))}
             </div>

@@ -101,6 +101,10 @@ export function ExperimentsPage({
   useEffect(() => {
     if (!activeWorkflow) return;
     setDynamicInputs({ ...activeWorkflow.default_inputs });
+  }, [activeWorkflow]);
+
+  useEffect(() => {
+    if (!activeWorkflow) return;
     if (
       activeWorkflow.supported_modes.length > 0 &&
       !activeWorkflow.supported_modes.includes(sandboxMode)
@@ -124,13 +128,15 @@ export function ExperimentsPage({
         api.getRunEvidence(runId),
       ]);
       if (seq !== loadSeqRef.current) return;
-      setActiveRun(runObj);
-      setEvents(evts);
-      setEvidence(evs);
 
       const finalOracle =
         evs.find((e) => e.filename === "oracle_final.json") ??
         [...evs].reverse().find((e) => e.kind === "oracle_snapshot");
+
+      let nextOracleRecords: Record<string, unknown>[] = [];
+      let nextOracleStatus: "ok" | "missing" | "error" = "ok";
+      let nextOracleError: string | null = null;
+
       if (finalOracle) {
         try {
           const raw = (await api.fetchEvidenceJson(runId, finalOracle.evidence_id)) as {
@@ -144,39 +150,39 @@ export function ExperimentsPage({
             recs ??
             (Object.values(raw).find((v) => Array.isArray(v)) as unknown[] | undefined) ??
             [];
-          setOracleRecords(
-            Array.isArray(fallbackList)
-              ? (fallbackList.filter((r) => typeof r === "object" && r !== null) as Record<
-                  string,
-                  unknown
-                >[])
-              : []
-          );
-          setOracleArtifactStatus("ok");
-          setOracleError(null);
+          nextOracleRecords = Array.isArray(fallbackList)
+            ? (fallbackList.filter((r) => typeof r === "object" && r !== null) as Record<
+                string,
+                unknown
+              >[])
+            : [];
         } catch (err) {
           if (seq !== loadSeqRef.current) return;
-          setOracleRecords([]);
-          setOracleArtifactStatus("error");
-          setOracleError(
+          nextOracleStatus = "error";
+          nextOracleError =
             err instanceof Error
               ? `Failed to fetch/parse ${finalOracle.filename}: ${err.message}`
-              : "Failed to parse raw oracle snapshot"
-          );
+              : "Failed to parse raw oracle snapshot";
         }
       } else {
-        setOracleRecords([]);
         const expectsOracle =
           runObj.verification !== null &&
           runObj.verification.status !== "not_executed" &&
           runObj.verification.status !== "blocked";
-        setOracleArtifactStatus(expectsOracle ? "missing" : "ok");
-        setOracleError(
-          expectsOracle
-            ? "Run has verification metadata, but oracle_final.json was not registered."
-            : null
-        );
+        if (expectsOracle) {
+          nextOracleStatus = "missing";
+          nextOracleError =
+            "Run has verification metadata, but oracle_final.json was not registered.";
+        }
       }
+
+      if (seq !== loadSeqRef.current) return;
+      setActiveRun(runObj);
+      setEvents(evts);
+      setEvidence(evs);
+      setOracleRecords(nextOracleRecords);
+      setOracleArtifactStatus(nextOracleStatus);
+      setOracleError(nextOracleError);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : "Failed to load run details");
@@ -241,6 +247,13 @@ export function ExperimentsPage({
     setIsLaunching(true);
     setErrorMsg(null);
     setReproResult(null);
+    loadSeqRef.current += 1;
+    setActiveRun(null);
+    setEvents([]);
+    setEvidence([]);
+    setOracleRecords([]);
+    setOracleArtifactStatus("ok");
+    setOracleError(null);
     try {
       const inputs: Record<string, string | number> =
         workflowId === "reservation_sandbox"
@@ -921,7 +934,7 @@ export function ExperimentsPage({
           <FaultCausalityGraph run={activeRun} events={events} evidence={evidence} />
           <InvariantInspector
             run={activeRun}
-            workflow={activeWorkflow ?? null}
+            workflow={workflows.find((w) => w.workflow_id === activeRun.workflow_id) ?? null}
             events={events}
             evidence={evidence}
             oracleRecords={oracleRecords}

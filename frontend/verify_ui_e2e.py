@@ -60,12 +60,15 @@ async def run_scenarios_a_to_n_and_r_to_t() -> dict:
         await page.get_by_role("button", name="Vulnerable", exact=True).click()
         await page.locator("#exp-strategy-select").select_option("post_commit_response_loss")
         await page.get_by_role("button", name="Run Real Experiment").click()
-        await page.get_by_text("Independent Database Verification").wait_for(timeout=35000)
-        await page.get_by_text("FAIL (Duplicate Operation Reproduced)").first.wait_for(timeout=10000)
+        await page.locator('[data-testid="invariant-inspector"]').get_by_text("FAIL (Duplicate Operation Reproduced)").wait_for(timeout=35000)
 
-        # Scenario D (Invariant Inspector + UI vs Business Invariant Divergence)
-        await page.locator('[data-testid="invariant-inspector"]').wait_for(timeout=5000)
+        # Scenario D (Invariant Inspector + UI vs Business Invariant Divergence + Real DB Numbers)
+        inv = page.locator('[data-testid="invariant-inspector"]')
+        await inv.wait_for(timeout=5000)
         await page.locator('[data-testid="ui-vs-invariant-divergence"]').wait_for(timeout=5000)
+        inv_text = await inv.inner_text()
+        assert "1..1" in inv_text and "Observed: 2" in inv_text, f"Unexpected InvariantInspector numbers: {inv_text}"
+        assert "ORD-" in inv_text, f"Expected real SQLite ORD- record IDs in InvariantInspector: {inv_text}"
         results["C_D_vulnerable_ordering_and_invariant_inspector"] = True
 
         # Scenario G: Causal visualization populated from actual events & inspectable node
@@ -86,11 +89,15 @@ async def run_scenarios_a_to_n_and_r_to_t() -> dict:
         await page.get_by_role("main").get_by_text("Protected Mode Regression Comparison").wait_for(timeout=5000)
         results["I_repeat_execution_verified"] = "Reproduced in 2 of 2 completed attempts"
 
-        # Scenario H: Evidence inspection (zoom + JSON viewer)
+        # Scenario H: Evidence inspection (zoom + JSON viewer + actual image decode verification)
         await sidebar.get_by_role("button", name="Evidence Library", exact=True).click()
         await page.get_by_role("button", name="Inspect Sanitized JSON").first.click()
         await page.get_by_role("button", name="Copy JSON").wait_for(timeout=5000)
-        await page.locator("img").first.click()
+        first_img = page.locator("img").first
+        await first_img.wait_for(timeout=5000)
+        decoded_ok = await first_img.evaluate("el => el.complete && el.naturalWidth > 0")
+        assert decoded_ok, "Screenshot image failed to decode or has naturalWidth == 0"
+        await first_img.click()
         await page.get_by_role("button", name="1.5x").click()
         await page.get_by_role("button", name="Close modal").click()
         results["H_evidence_zoom_and_json"] = True
@@ -100,16 +107,19 @@ async def run_scenarios_a_to_n_and_r_to_t() -> dict:
         await page.locator("#exp-workflow-select").select_option("ordering_sandbox")
         await page.get_by_role("button", name="Protected", exact=True).click()
         await page.get_by_role("button", name="Run Real Experiment").click()
-        await page.get_by_text("PASS: Initial request committed").first.wait_for(timeout=35000)
-        await page.locator('[data-testid="invariant-inspector"]').wait_for(timeout=5000)
+        await page.locator('[data-testid="invariant-inspector"]').get_by_text("PASS: Initial request committed").wait_for(timeout=35000)
+        prot_inv_text = await page.locator('[data-testid="invariant-inspector"]').inner_text()
+        assert "Observed: 1" in prot_inv_text and "ORD-" in prot_inv_text
         results["E_F_protected_ordering_passed"] = True
 
         # Scenario J: Reservation workflow execution
         await page.locator("#exp-workflow-select").select_option("reservation_sandbox")
         await page.get_by_role("button", name="Vulnerable", exact=True).click()
         await page.get_by_role("button", name="Run Real Experiment").click()
-        await page.get_by_text("one_reservation_no_double_capacity_drain").first.wait_for(timeout=35000)
-        await page.get_by_text("FAIL (Duplicate Operation Reproduced)").first.wait_for(timeout=10000)
+        await page.locator('[data-testid="invariant-inspector"]').get_by_text("one_reservation_no_double_capacity_drain").wait_for(timeout=35000)
+        await page.locator('[data-testid="invariant-inspector"]').get_by_text("FAIL (Duplicate Operation Reproduced)").wait_for(timeout=10000)
+        res_inv_text = await page.locator('[data-testid="invariant-inspector"]').inner_text()
+        assert "RES-" in res_inv_text and "Observed: 2" in res_inv_text
         results["J_reservation_workflow_verified"] = True
 
         # Scenario L: Comparable Vulnerable/Protected results & causal graph parity banner
@@ -130,19 +140,26 @@ async def run_scenarios_a_to_n_and_r_to_t() -> dict:
         await page.wait_for_load_state("networkidle")
         await page.screenshot(path=str(SCREENSHOT_DIR / "03_demo_guide_s4.png"))
 
-        # Scenario N: Agent mode labels & investigation decision graph
+        # Scenario N: Agent mode labels & fresh bounded agent execution (never rely on seeded DB rows)
         await sidebar.get_by_role("button", name="Investigations", exact=True).click()
         await page.get_by_text("rule_based deterministic planner", exact=False).wait_for(timeout=5000)
-        if await page.locator('[data-testid="agent-decision-graph"]').count() == 0:
-            await page.locator("input[type='number']").nth(1).fill("1")
+        await page.locator("input[type='number']").nth(1).fill("1")
+        async with page.expect_response(
+            lambda r: "/api/agent/investigate" in r.url and r.request.method == "POST" and r.status == 200,
+            timeout=60000,
+        ) as resp_info:
             await page.get_by_role("button", name="Start Bounded Investigation").click()
-            await page.locator('[data-testid="agent-decision-graph"]').wait_for(timeout=45000)
+        inv_payload = await (await resp_info.value).json()
+        assert inv_payload["session_id"].startswith("agt-")
+        await page.locator("h2", has_text=inv_payload["session_id"]).wait_for(timeout=5000)
+        await page.locator('[data-testid="agent-decision-graph"]').wait_for(timeout=5000)
         await page.locator('[data-testid="agent-mode-badge"]').wait_for(timeout=5000)
         await page.wait_for_load_state("networkidle")
         await page.screenshot(path=str(SCREENSHOT_DIR / "04_investigations_graph_s4.png"))
-        results["N_agent_mode_labels_and_graph"] = await page.locator(
-            '[data-testid="agent-mode-badge"]'
-        ).inner_text()
+        results["N_agent_mode_labels_and_graph"] = {
+            "session_id": inv_payload["session_id"],
+            "badge": await page.locator('[data-testid="agent-mode-badge"]').inner_text(),
+        }
 
         # Scenario M: History -> Report generation (4-tier epistemic separation) & download
         await sidebar.get_by_role("button", name="Run History").click()
