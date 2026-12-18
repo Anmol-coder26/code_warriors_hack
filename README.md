@@ -114,7 +114,7 @@ To execute the live Playwright full-stack UI check (with Sandbox on `:8001`, Bac
 .\.venv\Scripts\python.exe frontend/verify_ui_e2e.py full
 ```
 
-Frontend workspaces included: **Overview**, **Workflows**, **Experiments** (live SSE/polling monitor + signature verification + repeatability), **Compare Modes** (Vulnerable vs Protected side-by-side DB & screenshot view), **Investigations** (bounded agent trace), **Run History**, **Evidence Library** (lightbox & sanitized JSON), **Reports** (JSON/Markdown viewer & export), and **Settings**.
+Frontend workspaces included: **Overview** (outcome & workflow charts + quick actions), **3-Min Demo Guide** (guided live hackathon presentation flow), **Workflows**, **Experiments** (3-column configurator, SSE/polling monitor, verification, repeatability), **Compare Modes** (Vulnerable vs Protected side-by-side DB & screenshot comparison + JSON export), **Investigations** (bounded agent trace), **Run History**, **Evidence Library** (zoomable lightbox & syntax-highlighted JSON), **Reports** (JSON/Markdown viewer & export), and **Settings** (dark/light theme & local defaults).
 
 ## Enabling Gemini AI Mode (Optional)
 
