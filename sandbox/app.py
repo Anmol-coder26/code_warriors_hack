@@ -12,6 +12,12 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
 
 from sandbox.db import CATALOG_CENTS, SandboxDatabase, SandboxMode
+from sandbox.reservation_db import (
+    RESERVATION_SLOTS,
+    CapacityExceededError,
+    ReservationDatabase,
+)
+from sandbox.reservation_ui import render_reservation_page
 from sandbox.ui import render_order_page
 
 
@@ -29,6 +35,23 @@ class OrderCreateRequest(BaseModel):
     def validate_item(cls, v: str) -> str:
         if v not in CATALOG_CENTS:
             raise ValueError(f"Unknown item_name '{v}'. Valid items: {list(CATALOG_CENTS.keys())}")
+        return v
+
+
+class ReservationCreateRequest(BaseModel):
+    """Validated payload for creating a reservation in the limited-capacity fixture."""
+
+    run_id: str = Field(..., min_length=1, max_length=128)
+    logical_operation_id: str = Field(..., min_length=1, max_length=128)
+    slot_name: str = Field(..., min_length=1, max_length=100)
+    seats: int = Field(..., ge=1, le=5)
+    requester_name: str = Field(default="FAULTLINE QA", max_length=100)
+
+    @field_validator("slot_name")
+    @classmethod
+    def validate_slot(cls, v: str) -> str:
+        if v not in RESERVATION_SLOTS:
+            raise ValueError(f"Unknown slot_name '{v}'. Valid slots: {list(RESERVATION_SLOTS.keys())}")
         return v
 
 
@@ -80,13 +103,15 @@ def create_sandbox_app(db_path: str | Path | None = None) -> FastAPI:
         db_path or os.environ.get("SANDBOX_DB_PATH", "sandbox/data/sandbox.db")
     )
     db = SandboxDatabase(resolved_db_path)
+    reservation_db = ReservationDatabase(resolved_db_path)
 
     sandbox_app = FastAPI(
-        title="FAULTLINE Controlled Ordering Sandbox",
-        version="0.1.0",
-        description="Dual-mode local ordering target (vulnerable vs protected idempotency).",
+        title="FAULTLINE Controlled Local Test Sandboxes",
+        version="0.2.0",
+        description="Dual-mode local test fixtures (Ordering + Limited-Capacity Reservation).",
     )
     sandbox_app.state.db = db
+    sandbox_app.state.reservation_db = reservation_db
 
     @sandbox_app.get("/api/health")
     def health() -> dict[str, str]:
@@ -195,6 +220,56 @@ def create_sandbox_app(db_path: str | Path | None = None) -> FastAPI:
             run_id=run_id,
             committed_count=len(orders),
             orders=orders,
+        )
+
+    # ------------------------------------------------------------------
+    # Second Independent Local Fixture: Limited-Capacity Reservation App
+    # ------------------------------------------------------------------
+
+    @sandbox_app.get("/reservations/{mode}", response_class=HTMLResponse)
+    def reservation_page(
+        mode: Literal["vulnerable", "protected"],
+        run_id: str | None = Query(default=None),
+    ) -> str:
+        resolved_run = run_id or f"run-{uuid.uuid4().hex[:8]}"
+        return render_reservation_page(mode, resolved_run, RESERVATION_SLOTS)
+
+    @sandbox_app.post("/api/reservations/{mode}/reserve")
+    def create_reservation(
+        mode: Literal["vulnerable", "protected"],
+        payload: ReservationCreateRequest,
+        response: Response,
+    ) -> dict:
+        try:
+            reservation, replay, reserved_seats, total_cap = reservation_db.create_reservation(
+                mode=mode,
+                run_id=payload.run_id,
+                logical_operation_id=payload.logical_operation_id,
+                slot_name=payload.slot_name,
+                seats=payload.seats,
+                requester_name=payload.requester_name,
+            )
+        except CapacityExceededError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        response.status_code = status.HTTP_200_OK if replay else status.HTTP_201_CREATED
+        return {
+            "mode": mode,
+            "idempotent_replay": replay,
+            "reservation": reservation,
+            "reserved_seats": reserved_seats,
+            "total_capacity": total_cap,
+        }
+
+    @sandbox_app.get("/api/reservations/oracle/runs/{run_id}/operations/{logical_operation_id}")
+    def reservation_oracle_inspect(
+        run_id: str,
+        logical_operation_id: str,
+        mode: Literal["vulnerable", "protected"] = Query(...),
+    ) -> dict:
+        return reservation_db.inspect_operation(
+            mode=mode,
+            run_id=run_id,
+            logical_operation_id=logical_operation_id,
         )
 
     return sandbox_app

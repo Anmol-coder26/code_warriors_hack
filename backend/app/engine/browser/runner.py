@@ -23,6 +23,7 @@ from playwright.async_api import (
 from backend.app.core.config import is_loopback_url
 from backend.app.database.store import FaultlineStore, sanitize_headers
 from backend.app.models.domain import EvidenceItem, SandboxMode
+from backend.app.workflows.schema import BrowserStep
 
 
 def _utc_now() -> str:
@@ -275,26 +276,122 @@ class BrowserSession:
         await self.page.locator('[data-testid="quantity-input"]').fill(str(quantity))
         await self.page.locator('[data-testid="note-input"]').fill(customer_note)
 
-    async def read_ui_status(self) -> dict[str, str]:
+    async def navigate_and_wait_for_op_id(
+        self,
+        *,
+        target_url: str,
+        logical_op_selector: str,
+        logical_op_prefix: str,
+    ) -> str:
+        """Navigate isolated Chromium context to target_url and read client logical_operation_id."""
         assert self.page is not None
-        box = self.page.locator('[data-testid="order-status"]')
+        if not is_loopback_url(target_url):
+            raise ValueError(f"Refusing non-loopback target URL: {target_url}")
+
+        self.store.append_event(
+            self.run_id,
+            phase="browser",
+            event_type="navigate",
+            message=f"Navigating isolated Chromium context to {target_url}",
+        )
+        await self.page.goto(target_url, wait_until="domcontentloaded")
+        op_locator = self.page.locator(logical_op_selector)
+        await op_locator.wait_for(state="visible")
+        await self.page.wait_for_function(
+            """([sel, prefix]) => {
+                const el = document.querySelector(sel);
+                return Boolean(el && el.textContent && el.textContent.trim().startsWith(prefix));
+            }""",
+            arg=[logical_op_selector, logical_op_prefix],
+        )
+        logical_op_id = (await op_locator.inner_text()).strip()
+        self.store.append_event(
+            self.run_id,
+            phase="browser",
+            event_type="workflow_ready",
+            message=f"Workflow UI ready with logical_operation_id={logical_op_id}",
+            data={"logical_operation_id": logical_op_id},
+        )
+        return logical_op_id
+
+    async def execute_step(self, step: BrowserStep, inputs: dict[str, Any]) -> str | None:
+        """Execute a single allowlisted declarative BrowserStep (no arbitrary JS/shell/SQL)."""
+        assert self.page is not None
+        val = str(inputs[step.input_key]) if step.input_key and step.input_key in inputs else step.value
+        if step.action == "select":
+            assert step.selector is not None and val is not None
+            await self.page.locator(step.selector).select_option(val)
+        elif step.action == "fill":
+            assert step.selector is not None and val is not None
+            await self.page.locator(step.selector).fill(val)
+        elif step.action == "click":
+            assert step.selector is not None
+            await self.page.locator(step.selector).click()
+        elif step.action == "wait_visible":
+            assert step.selector is not None
+            await self.page.locator(step.selector).wait_for(state="visible")
+        elif step.action == "read_text":
+            assert step.selector is not None
+            return (await self.page.locator(step.selector).inner_text()).strip()
+        elif step.action == "screenshot":
+            fname = val or "step_capture.png"
+            await self.collector.capture_screenshot(
+                self.page,
+                label=step.label or "Declarative step screenshot",
+                filename=fname,
+            )
+        elif step.action == "navigate":
+            if val:
+                if not is_loopback_url(val):
+                    raise ValueError(f"Refusing non-loopback navigate step: {val}")
+                await self.page.goto(val, wait_until="domcontentloaded")
+        else:
+            raise ValueError(f"Unsupported BrowserStep action: {step.action}")
+        return None
+
+    async def read_status_box(
+        self,
+        *,
+        status_selector: str = '[data-testid="order-status"]',
+        headline_selector: str = '[data-testid="status-headline"]',
+        details_selector: str = '[data-testid="order-result-details"]',
+    ) -> dict[str, str]:
+        assert self.page is not None
+        box = self.page.locator(status_selector)
         status_val = await box.get_attribute("data-status") or "unknown"
-        headline = await self.page.locator('[data-testid="status-headline"]').inner_text()
-        details = await self.page.locator('[data-testid="order-result-details"]').inner_text()
+        headline = await self.page.locator(headline_selector).inner_text()
+        details = await self.page.locator(details_selector).inner_text()
         return {
             "status": status_val,
             "headline": headline.strip(),
             "details": details.strip(),
         }
 
-    async def wait_for_terminal_status(self) -> dict[str, str]:
+    async def wait_for_terminal_status(
+        self,
+        *,
+        status_selector: str = '[data-testid="order-status"]',
+        headline_selector: str = '[data-testid="status-headline"]',
+        details_selector: str = '[data-testid="order-result-details"]',
+    ) -> dict[str, str]:
         assert self.page is not None
         await self.page.wait_for_function(
-            """() => {
-                const el = document.querySelector('[data-testid="order-status"]');
+            """(sel) => {
+                const el = document.querySelector(sel);
                 if (!el) return false;
                 const s = el.getAttribute('data-status');
                 return s === 'success' || s === 'error';
-            }"""
+            }""",
+            arg=status_selector,
         )
-        return await self.read_ui_status()
+        return await self.read_status_box(
+            status_selector=status_selector,
+            headline_selector=headline_selector,
+            details_selector=details_selector,
+        )
+
+    async def read_ui_status(self) -> dict[str, str]:
+        return await self.read_status_box()
+
+
+EvidenceCollector = BrowserEvidenceCollector

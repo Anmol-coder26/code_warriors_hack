@@ -1,0 +1,71 @@
+{
+  "workflow_id": "reservation_sandbox",
+  "name": "Limited-Capacity Reservation Fixture",
+  "description": "Independent controlled local reservation fixture testing capacity conservation and idempotency.",
+  "is_reference_fixture": true,
+  "target_url_template": "{base_url}/reservations/{mode}?run_id={run_id}",
+  "allowed_origins": [
+    "http://127.0.0.1:8001",
+    "http://localhost:8001"
+  ],
+  "supported_modes": ["vulnerable", "protected"],
+  "default_inputs": {
+    "slot_name": "GPU Cluster Node 1",
+    "seats": 2,
+    "requester_name": "FAULTLINE QA"
+  },
+  "logical_operation_id_selector": "[data-testid='logical-op-id']",
+  "logical_operation_id_prefix": "resop-",
+  "status_container_selector": "[data-testid='reservation-status']",
+  "status_headline_selector": "[data-testid='status-headline']",
+  "status_details_selector": "[data-testid='reservation-result-details']",
+  "submit_button_selector": "[data-testid='submit-reservation-btn']",
+  "retry_button_selector": "[data-testid='retry-reservation-btn']",
+  "prepare_steps": [
+    {
+      "action": "select",
+      "selector": "[data-testid='slot-select']",
+      "input_key": "slot_name",
+      "label": "Select resource slot"
+    },
+    {
+      "action": "fill",
+      "selector": "[data-testid='seats-input']",
+      "input_key": "seats",
+      "label": "Fill requested seats"
+    },
+    {
+      "action": "fill",
+      "selector": "[data-testid='requester-input']",
+      "input_key": "requester_name",
+      "label": "Fill requester name"
+    }
+  ],
+  "mutation_request": {
+    "method": "POST",
+    "url_pattern_template": "**/api/reservations/{mode}/reserve"
+  },
+  "supported_faults": [
+    "baseline_normal",
+    "post_commit_response_loss",
+    "pre_request_interruption",
+    "delayed_response",
+    "repeated_submission",
+    "refresh_during_operation"
+  ],
+  "oracle_endpoint_template": "/api/reservations/oracle/runs/{run_id}/operations/{logical_operation_id}?mode={mode}",
+  "oracle_count_field": "committed_count",
+  "oracle_records_field": "reservations",
+  "business_invariants": [
+    {
+      "invariant_id": "one_reservation_no_double_capacity_drain",
+      "description": "One logical reservation must commit at most once and must not consume slot capacity twice.",
+      "expected_min_count": 1,
+      "expected_max_count": 1,
+      "subject_label": "reservation"
+    }
+  ],
+  "timeout_ms": 15000,
+  "max_permitted_retries": 2,
+  "cleanup_notes": "Close Playwright context/browser cleanly; reservation_capacity and reservations tables isolate by run_id."
+}

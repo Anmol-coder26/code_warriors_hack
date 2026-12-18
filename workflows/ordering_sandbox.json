@@ -1,0 +1,71 @@
+{
+  "workflow_id": "ordering_sandbox",
+  "name": "Reference Ordering Sandbox",
+  "description": "Controlled local ordering fixture with dual vulnerable/protected SQLite persistence for fault-injection verification.",
+  "is_reference_fixture": true,
+  "target_url_template": "{base_url}/{mode}?run_id={run_id}",
+  "allowed_origins": [
+    "http://127.0.0.1:8001",
+    "http://localhost:8001"
+  ],
+  "supported_modes": ["vulnerable", "protected"],
+  "default_inputs": {
+    "item_name": "Mechanical Keyboard",
+    "quantity": 1,
+    "customer_note": "FAULTLINE test order"
+  },
+  "logical_operation_id_selector": "[data-testid='logical-op-id']",
+  "logical_operation_id_prefix": "op-",
+  "status_container_selector": "[data-testid='order-status']",
+  "status_headline_selector": "[data-testid='status-headline']",
+  "status_details_selector": "[data-testid='order-result-details']",
+  "submit_button_selector": "[data-testid='submit-order-btn']",
+  "retry_button_selector": "[data-testid='retry-order-btn']",
+  "prepare_steps": [
+    {
+      "action": "select",
+      "selector": "[data-testid='item-select']",
+      "input_key": "item_name",
+      "label": "Select catalog item"
+    },
+    {
+      "action": "fill",
+      "selector": "[data-testid='quantity-input']",
+      "input_key": "quantity",
+      "label": "Fill order quantity"
+    },
+    {
+      "action": "fill",
+      "selector": "[data-testid='note-input']",
+      "input_key": "customer_note",
+      "label": "Fill customer note"
+    }
+  ],
+  "mutation_request": {
+    "method": "POST",
+    "url_pattern_template": "**/api/{mode}/orders"
+  },
+  "supported_faults": [
+    "baseline_normal",
+    "post_commit_response_loss",
+    "pre_request_interruption",
+    "delayed_response",
+    "repeated_submission",
+    "refresh_during_operation"
+  ],
+  "oracle_endpoint_template": "/api/oracle/runs/{run_id}/operations/{logical_operation_id}?mode={mode}",
+  "oracle_count_field": "committed_count",
+  "oracle_records_field": "orders",
+  "business_invariants": [
+    {
+      "invariant_id": "one_order_per_logical_operation",
+      "description": "One logical ordering operation must commit at most one order record.",
+      "expected_min_count": 1,
+      "expected_max_count": 1,
+      "subject_label": "order"
+    }
+  ],
+  "timeout_ms": 15000,
+  "max_permitted_retries": 2,
+  "cleanup_notes": "Close Playwright context/browser cleanly; sandbox isolates records by run_id."
+}

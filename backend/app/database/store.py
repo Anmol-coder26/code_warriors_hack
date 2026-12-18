@@ -82,6 +82,7 @@ class FaultlineStore:
                 """
                 CREATE TABLE IF NOT EXISTS runs (
                     run_id TEXT PRIMARY KEY,
+                    workflow_id TEXT NOT NULL DEFAULT 'ordering_sandbox',
                     sandbox_mode TEXT NOT NULL,
                     experiment TEXT NOT NULL,
                     target_url TEXT NOT NULL,
@@ -98,6 +99,14 @@ class FaultlineStore:
                 );
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(runs);").fetchall()
+            }
+            if "workflow_id" not in cols:
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN workflow_id TEXT NOT NULL DEFAULT 'ordering_sandbox';"
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS events (
@@ -188,14 +197,15 @@ class FaultlineStore:
             conn.execute(
                 """
                 INSERT INTO runs (
-                    run_id, sandbox_mode, experiment, target_url, logical_operation_id,
+                    run_id, workflow_id, sandbox_mode, experiment, target_url, logical_operation_id,
                     lifecycle_status, verification_json, strategy_metadata_json,
                     actual_outcome, runtime_error, created_at, started_at, completed_at,
                     evidence_ids_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     run.run_id,
+                    run.workflow_id,
                     run.sandbox_mode,
                     run.experiment,
                     run.target_url,
@@ -279,8 +289,10 @@ class FaultlineStore:
 
     @staticmethod
     def _row_to_run(row: sqlite3.Row) -> RunRecord:
+        keys = row.keys()
         return RunRecord(
             run_id=row["run_id"],
+            workflow_id=row["workflow_id"] if "workflow_id" in keys else "ordering_sandbox",
             sandbox_mode=row["sandbox_mode"],
             experiment=row["experiment"],
             target_url=row["target_url"],
