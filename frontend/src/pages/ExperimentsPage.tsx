@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, evidenceFileUrl, subscribeRunStream } from "../api";
+import { FaultCausalityGraph } from "../components/FaultCausalityGraph";
 import { IconPlay, IconRepeat } from "../components/Icons";
+import { InvariantInspector } from "../components/InvariantInspector";
 import { ModeBadge, StatusBadge, formatIsoTime } from "../components/StatusBadge";
 import { Button, Card, EmptyState } from "../components/ui/Primitives";
 import { useToast } from "../components/ui/Toast";
@@ -63,6 +65,7 @@ export function ExperimentsPage({
   const [activeRun, setActiveRun] = useState<RunRecord | null>(null);
   const [events, setEvents] = useState<WorkflowEvent[]>([]);
   const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
+  const [oracleRecords, setOracleRecords] = useState<Record<string, unknown>[]>([]);
   const [streamMode, setStreamMode] = useState<"idle" | "sse" | "polling">("idle");
 
   const [repeatCount, setRepeatCount] = useState(3);
@@ -97,6 +100,32 @@ export function ExperimentsPage({
       setActiveRun(runObj);
       setEvents(evts);
       setEvidence(evs);
+
+      const finalOracle =
+        evs.find((e) => e.filename === "oracle_final.json") ??
+        [...evs].reverse().find((e) => e.kind === "oracle_snapshot");
+      if (finalOracle) {
+        try {
+          const raw = (await api.fetchEvidenceJson(runId, finalOracle.evidence_id)) as {
+            records?: unknown[];
+            orders?: unknown[];
+            reservations?: unknown[];
+          };
+          const recs = raw.records ?? raw.orders ?? raw.reservations ?? [];
+          setOracleRecords(
+            Array.isArray(recs)
+              ? (recs.filter((r) => typeof r === "object" && r !== null) as Record<
+                  string,
+                  unknown
+                >[])
+              : []
+          );
+        } catch {
+          setOracleRecords([]);
+        }
+      } else {
+        setOracleRecords([]);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to load run details");
     }
@@ -671,45 +700,89 @@ export function ExperimentsPage({
               )}
             </Card>
 
-            {reproResult && (
-              <Card className="border-sky-500/40 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                    Reproduction Results
-                  </h3>
-                  <span className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-200">
-                    {reproResult.reproduction_label}
-                  </span>
-                </div>
-                <div className="space-y-1.5">
-                  {reproResult.attempt_runs.map((att) => (
-                    <div
-                      key={att.run_id}
-                      className="flex items-center justify-between rounded border border-slate-800 bg-[#090b10] px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="font-mono text-slate-300">
-                        Attempt {att.attempt} · count={att.actual_count ?? "—"}
-                      </span>
-                      <StatusBadge status={att.status} />
-                    </div>
-                  ))}
-                </div>
-                {reproResult.protected_comparison && (
-                  <div className="rounded border border-emerald-500/30 bg-emerald-950/20 p-2.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-emerald-300">
-                        Protected Mode Regression Comparison
-                      </span>
-                      <StatusBadge status={reproResult.protected_comparison.status} />
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-300">
-                      Actual count: {reproResult.protected_comparison.actual_count} —{" "}
-                      {reproResult.protected_comparison.details}
-                    </p>
+            {reproResult && (() => {
+              const completedAttempts = reproResult.attempt_runs.filter(
+                (a) => a.status === "passed" || a.status === "failed"
+              );
+              const incompleteAttempts = reproResult.attempt_runs.filter(
+                (a) => a.status !== "passed" && a.status !== "failed"
+              );
+              return (
+                <Card className="border-sky-500/40 space-y-3" data-testid="reproducibility-card">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                      Reproduction Results
+                    </h3>
+                    <span className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-200">
+                      {reproResult.reproduction_label}
+                    </span>
                   </div>
-                )}
-              </Card>
-            )}
+                  <div className="rounded border border-slate-800 bg-[#090b10] px-2.5 py-2 text-[11px] text-slate-300">
+                    <span className="font-mono font-semibold text-slate-100">
+                      {reproResult.reproduced_count} of {completedAttempts.length} completed attempts
+                    </span>{" "}
+                    reproduced the invariant violation (source:{" "}
+                    <span className="font-mono text-slate-400">{reproResult.source_run_id}</span>).
+                    {incompleteAttempts.length > 0 && (
+                      <span className="ml-1 text-amber-300">
+                        ({incompleteAttempts.length} blocked/inconclusive excluded from reproduction denominator.)
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    {reproResult.attempt_runs.map((att) => (
+                      <div
+                        key={att.run_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800 bg-[#090b10] px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono text-slate-200">
+                            Attempt {att.attempt} · count={att.actual_count ?? "—"}
+                          </span>
+                          <span className="ml-2 font-mono text-[10px] text-slate-500">
+                            {att.run_id}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <StatusBadge status={att.status} />
+                          <button
+                            type="button"
+                            onClick={() => onSelectRunId(att.run_id)}
+                            className="rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:border-sky-500/50 hover:text-sky-200"
+                          >
+                            Inspect
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectRunId(att.run_id);
+                              onNavigate("evidence");
+                            }}
+                            className="rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-slate-500 hover:text-white"
+                          >
+                            Evidence
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {reproResult.protected_comparison && (
+                    <div className="rounded border border-emerald-500/30 bg-emerald-950/20 p-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-emerald-300">
+                          Protected Mode Regression Comparison
+                        </span>
+                        <StatusBadge status={reproResult.protected_comparison.status} />
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-300">
+                        Actual count: {reproResult.protected_comparison.actual_count} —{" "}
+                        {reproResult.protected_comparison.details}
+                      </p>
+                    </div>
+                  )}
+                </Card>
+              );
+            })()}
 
             {screenshots.length > 0 && (
               <Card className="space-y-3">
@@ -747,6 +820,20 @@ export function ExperimentsPage({
           </>
         )}
       </div>
+
+      {/* FULL-WIDTH CAUSAL SEQUENCE & INVARIANT INSPECTOR */}
+      {activeRun && (
+        <div className="space-y-5 xl:col-span-12">
+          <FaultCausalityGraph run={activeRun} events={events} evidence={evidence} />
+          <InvariantInspector
+            run={activeRun}
+            workflow={activeWorkflow ?? null}
+            events={events}
+            evidence={evidence}
+            oracleRecords={oracleRecords}
+          />
+        </div>
+      )}
     </div>
   );
 }

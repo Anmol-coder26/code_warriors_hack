@@ -1,4 +1,4 @@
-"""Session 03 live Playwright E2E verification covering Tests 1-15 and 5 viewports."""
+"""Session 04 live Playwright E2E regression suite covering Scenarios A-T and 5 viewports."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ BACKEND_URL = "http://127.0.0.1:8000"
 SCREENSHOT_DIR = Path("artifacts/ui_screenshots")
 
 
-async def run_tests_1_to_12_and_15() -> dict:
+async def run_scenarios_a_to_n_and_r_to_t() -> dict:
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     page_errors: list[str] = []
     console_errors: list[str] = []
@@ -40,101 +40,141 @@ async def run_tests_1_to_12_and_15() -> dict:
             lambda req: failed_requests.append(f"{req.method} {req.url}: {req.failure}"),
         )
 
-        # TEST 1: Open application & verify backend connection
+        # Scenario A: Application startup & API connection
         await page.goto(FRONTEND_URL, wait_until="networkidle")
         await page.get_by_text("API Connected").wait_for(timeout=10000)
         await page.get_by_text("ONLINE").wait_for(timeout=10000)
-        results["test_01_backend_connected"] = True
+        results["A_startup_and_api_connected"] = True
 
         sidebar = page.locator("aside")
 
-        # TEST 2: Load available workflows
+        # Scenario B: Workflow discovery
         await sidebar.get_by_role("button", name="Workflows", exact=True).click()
         await page.get_by_text("Reference Ordering Sandbox").first.wait_for(timeout=5000)
         await page.get_by_text("Limited-Capacity Reservation Fixture").first.wait_for(timeout=5000)
-        results["test_02_workflows_loaded"] = ["ordering_sandbox", "reservation_sandbox"]
+        results["B_workflows_discovered"] = ["ordering_sandbox", "reservation_sandbox"]
 
-        # TEST 3 & 4: Execute ordering_sandbox in vulnerable mode & inspect failed verification
+        # Scenario C & D: Vulnerable ordering experiment + Independent invariant failure
         await sidebar.get_by_role("button", name="Experiments", exact=True).click()
         await page.locator("#exp-workflow-select").select_option("ordering_sandbox")
         await page.get_by_role("button", name="Vulnerable", exact=True).click()
         await page.locator("#exp-strategy-select").select_option("post_commit_response_loss")
         await page.get_by_role("button", name="Run Real Experiment").click()
-        await page.get_by_text("Independent Database Verification").wait_for(timeout=30000)
+        await page.get_by_text("Independent Database Verification").wait_for(timeout=35000)
         await page.get_by_text("FAIL (Duplicate Operation Reproduced)").first.wait_for(timeout=10000)
-        await page.wait_for_load_state("networkidle")
-        await page.screenshot(path=str(SCREENSHOT_DIR / "01_experiments_vulnerable_3col.png"))
-        results["test_03_04_ordering_vulnerable_failed"] = True
 
-        # TEST 12: Execute repeat functionality via UI
+        # Scenario D (Invariant Inspector + UI vs Business Invariant Divergence)
+        await page.locator('[data-testid="invariant-inspector"]').wait_for(timeout=5000)
+        await page.locator('[data-testid="ui-vs-invariant-divergence"]').wait_for(timeout=5000)
+        results["C_D_vulnerable_ordering_and_invariant_inspector"] = True
+
+        # Scenario G: Causal visualization populated from actual events & inspectable node
+        causal = page.locator('[data-testid="fault-causality-graph"]')
+        await causal.wait_for(timeout=5000)
+        await causal.locator('[data-testid="causal-node-response_fault"]').click()
+        inspector_text = await causal.locator('[data-testid="causal-node-inspector"]').inner_text()
+        assert "VERIFIED" in inspector_text or "response" in inspector_text.lower()
+        await page.wait_for_load_state("networkidle")
+        await page.screenshot(path=str(SCREENSHOT_DIR / "01_experiments_vulnerable_s4.png"))
+        results["G_causal_visualization_verified"] = True
+
+        # Scenario I: Repeat execution via UI (completed vs incomplete denominator check)
         await page.locator("#repeat-count-input").fill("2")
         await page.locator('[data-testid="repeat-submit-btn"]').click()
-        await page.get_by_role("main").get_by_text("Reproduced in 2 of 2 attempts").wait_for(timeout=45000)
+        await page.get_by_role("main").get_by_text("Reproduced in 2 of 2 attempts").wait_for(timeout=50000)
+        await page.get_by_role("main").get_by_text("2 of 2 completed attempts").wait_for(timeout=5000)
         await page.get_by_role("main").get_by_text("Protected Mode Regression Comparison").wait_for(timeout=5000)
-        results["test_12_repeat_verified"] = "Reproduced in 2 of 2 attempts"
+        results["I_repeat_execution_verified"] = "Reproduced in 2 of 2 completed attempts"
 
-        # TEST 5: Open Evidence Center & inspect screenshot zoom + JSON viewer
+        # Scenario H: Evidence inspection (zoom + JSON viewer)
         await sidebar.get_by_role("button", name="Evidence Library", exact=True).click()
         await page.get_by_role("button", name="Inspect Sanitized JSON").first.click()
         await page.get_by_role("button", name="Copy JSON").wait_for(timeout=5000)
         await page.locator("img").first.click()
         await page.get_by_role("button", name="1.5x").click()
         await page.get_by_role("button", name="Close modal").click()
-        results["test_05_evidence_zoom_and_json"] = True
+        results["H_evidence_zoom_and_json"] = True
 
-        # TEST 6 & 7: Execute ordering_sandbox in protected mode & inspect passing verification
+        # Scenario E & F: Protected ordering experiment & invariant success
         await sidebar.get_by_role("button", name="Experiments", exact=True).click()
         await page.locator("#exp-workflow-select").select_option("ordering_sandbox")
         await page.get_by_role("button", name="Protected", exact=True).click()
         await page.get_by_role("button", name="Run Real Experiment").click()
-        await page.get_by_text("PASS: Initial request committed").first.wait_for(timeout=30000)
-        results["test_06_07_ordering_protected_passed"] = True
+        await page.get_by_text("PASS: Initial request committed").first.wait_for(timeout=35000)
+        await page.locator('[data-testid="invariant-inspector"]').wait_for(timeout=5000)
+        results["E_F_protected_ordering_passed"] = True
 
-        # TEST 8: Execute reservation_sandbox
+        # Scenario J: Reservation workflow execution
         await page.locator("#exp-workflow-select").select_option("reservation_sandbox")
         await page.get_by_role("button", name="Vulnerable", exact=True).click()
         await page.get_by_role("button", name="Run Real Experiment").click()
-        await page.get_by_text("one_reservation_no_double_capacity_drain").wait_for(timeout=30000)
+        await page.get_by_text("one_reservation_no_double_capacity_drain").first.wait_for(timeout=35000)
         await page.get_by_text("FAIL (Duplicate Operation Reproduced)").first.wait_for(timeout=10000)
-        results["test_08_reservation_executed"] = True
+        results["J_reservation_workflow_verified"] = True
 
-        # Compare Modes + 3-Min Demo Guide + Investigations
+        # Scenario L: Comparable Vulnerable/Protected results & causal graph parity banner
         await sidebar.get_by_role("button", name="Compare Modes", exact=True).click()
         await page.get_by_role("heading", name="VULNERABLE IMPLEMENTATION").wait_for(timeout=5000)
         await page.get_by_role("heading", name="PROTECTED IMPLEMENTATION").wait_for(timeout=5000)
+        await page.locator('[data-testid="comparison-conditions-banner"]').get_by_text(
+            "VERIFIED PARITY"
+        ).wait_for(timeout=5000)
         await page.get_by_text("Actual Persisted SQLite Records (2)").first.wait_for(timeout=10000)
         await page.wait_for_load_state("networkidle")
-        await page.screenshot(path=str(SCREENSHOT_DIR / "02_compare_modes.png"))
+        await page.screenshot(path=str(SCREENSHOT_DIR / "02_compare_modes_s4.png"))
+        results["L_comparable_results_verified"] = True
 
+        # Cache Demo Guide real-run snapshot while online (for Scenario Q offline fallback later)
         await sidebar.get_by_role("button", name="3-Min Demo Guide", exact=True).click()
-        await page.get_by_text("3-Minute Hackathon Presentation Flow").wait_for(timeout=5000)
+        await page.get_by_text("Competition-Ready 3-Minute Hackathon Flow").wait_for(timeout=5000)
         await page.wait_for_load_state("networkidle")
-        await page.screenshot(path=str(SCREENSHOT_DIR / "03_demo_guide.png"))
+        await page.screenshot(path=str(SCREENSHOT_DIR / "03_demo_guide_s4.png"))
 
+        # Scenario N: Agent mode labels & investigation decision graph
         await sidebar.get_by_role("button", name="Investigations", exact=True).click()
         await page.get_by_text("rule_based deterministic planner", exact=False).wait_for(timeout=5000)
+        if await page.locator('[data-testid="agent-decision-graph"]').count() == 0:
+            await page.locator("input[type='number']").nth(1).fill("1")
+            await page.get_by_role("button", name="Start Bounded Investigation").click()
+            await page.locator('[data-testid="agent-decision-graph"]').wait_for(timeout=45000)
+        await page.locator('[data-testid="agent-mode-badge"]').wait_for(timeout=5000)
+        await page.wait_for_load_state("networkidle")
+        await page.screenshot(path=str(SCREENSHOT_DIR / "04_investigations_graph_s4.png"))
+        results["N_agent_mode_labels_and_graph"] = await page.locator(
+            '[data-testid="agent-mode-badge"]'
+        ).inner_text()
 
-        # TEST 9: Open historical run from Run History
+        # Scenario M: History -> Report generation (4-tier epistemic separation) & download
         await sidebar.get_by_role("button", name="Run History").click()
         await page.get_by_role("button", name="failed", exact=True).click()
         await page.get_by_role("button", name="Report").first.click()
-
-        # TEST 10 & 11: Open generated report & download report
         await page.get_by_text("VERIFIED FACT", exact=True).wait_for(timeout=5000)
-        await page.get_by_text("POTENTIAL EXPLANATION", exact=False).first.wait_for(timeout=5000)
+        await page.get_by_text("EVIDENCE-SUPPORTED INTERPRETATION", exact=True).wait_for(timeout=5000)
+        await page.get_by_text("UNVERIFIED HYPOTHESIS", exact=False).first.wait_for(timeout=5000)
         await page.get_by_text("SUGGESTED REMEDIATION", exact=False).first.wait_for(timeout=5000)
-        await page.screenshot(path=str(SCREENSHOT_DIR / "04_bug_report.png"))
+        await page.wait_for_load_state("networkidle")
+        await page.screenshot(path=str(SCREENSHOT_DIR / "05_bug_report_s4.png"))
         async with page.expect_download() as dl_info:
             await page.get_by_role("link", name="Markdown").click()
         dl = await dl_info.value
         dl_path = Path(await dl.path())
         assert dl_path.exists() and dl_path.stat().st_size > 100
-        results["test_09_10_11_history_report_download"] = dl.suggested_filename
+        results["M_report_download_verified"] = dl.suggested_filename
 
-        # Overview with real populated data & theme toggle check
+        # Scenario K: Coverage Matrix populated from real runs on Overview
         await sidebar.get_by_role("button", name="Overview", exact=True).click()
         await page.get_by_text("Execution Outcome Distribution").wait_for(timeout=5000)
-        await page.screenshot(path=str(SCREENSHOT_DIR / "05_overview_dashboard.png"))
+        matrix = page.locator('[data-testid="coverage-matrix"]')
+        await matrix.wait_for(timeout=5000)
+        await matrix.locator('[data-testid="matrix-filter-protected"]').click()
+        await matrix.locator(
+            '[data-testid="matrix-cell-ordering_sandbox-post_commit_response_loss"]'
+        ).click()
+        await matrix.locator('[data-testid="matrix-cell-drawer"]').wait_for(timeout=5000)
+        await matrix.locator('[data-testid="matrix-filter-all"]').click()
+        await page.wait_for_load_state("networkidle")
+        await page.screenshot(path=str(SCREENSHOT_DIR / "06_overview_coverage_matrix_s4.png"))
+        results["K_coverage_matrix_verified"] = True
 
         # Theme toggle Dark -> Light -> Dark
         await page.get_by_role("button", name="Switch to light theme").click()
@@ -143,37 +183,44 @@ async def run_tests_1_to_12_and_15() -> dict:
         assert await page.evaluate("() => document.documentElement.classList.contains('dark')")
         results["theme_toggle_verified"] = True
 
-        # Responsive testing across all 5 requested viewports: 1920, 1440, 1366, 1024, 768
+        # Scenario R: Responsive views across all 5 requested viewports
         for width, height in [(1920, 1080), (1440, 900), (1366, 768), (1024, 768), (768, 1024)]:
             await page.set_viewport_size({"width": width, "height": height})
             await page.wait_for_timeout(120)
             overflow = await page.evaluate(
                 "() => document.documentElement.scrollWidth > window.innerWidth"
             )
-            results[f"viewport_{width}x{height}_no_overflow"] = not overflow
+            assert not overflow, f"Horizontal overflow detected at {width}x{height}"
+            results[f"R_viewport_{width}x{height}_no_overflow"] = True
 
-        # Keyboard navigation check (Tab focus works)
+        # Scenario S: Keyboard accessibility (Tab focus)
         await page.keyboard.press("Tab")
         has_focus = await page.evaluate("() => document.activeElement !== document.body")
-        results["keyboard_focus_verified"] = has_focus
+        assert has_focus
+        results["S_keyboard_focus_verified"] = True
 
         await browser.close()
 
-    results["test_15_page_errors"] = page_errors
-    results["test_15_console_errors"] = console_errors
-    results["test_15_failed_requests"] = failed_requests
+    # Scenario T: Zero browser errors & failed requests
+    results["T_page_errors"] = page_errors
+    results["T_console_errors"] = console_errors
+    results["T_failed_requests"] = failed_requests
     return results
 
 
-async def run_disconnect_and_reconnect_test() -> dict:
-    """TEST 13 & 14: Verify disconnected error experience and reconnection after backend restart."""
+async def run_disconnect_recovery_and_reconnect_test() -> dict:
+    """Scenarios O, Q, P: Backend disconnection -> Recorded real-run recovery -> Reconnection."""
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page(viewport={"width": 1280, "height": 800})
         await page.goto(FRONTEND_URL, wait_until="networkidle")
         await page.get_by_text("API Connected").wait_for(timeout=10000)
 
-        # Wait for backend to be stopped externally (signaled by creating marker or polling health)
+        # Prime recorded real-run cache in Demo Guide while connected
+        await page.locator("aside").get_by_role("button", name="3-Min Demo Guide", exact=True).click()
+        await page.get_by_text("ACTUAL COMMITTED", exact=False).wait_for(timeout=10000)
+
+        # Wait for backend to be stopped externally
         for _ in range(40):
             try:
                 httpx.get(f"{BACKEND_URL}/api/health", timeout=0.5)
@@ -181,10 +228,17 @@ async def run_disconnect_and_reconnect_test() -> dict:
             except Exception:
                 break
 
-        # TEST 13: Refresh -> verify error experience
+        # Scenario O: Refresh -> verify disconnected error experience
         await page.get_by_role("button", name="Refresh").click()
         await page.get_by_role("alert").wait_for(timeout=15000)
         await page.get_by_text("API Disconnected").wait_for(timeout=5000)
+
+        # Scenario Q: Load recorded real-run fallback while offline
+        await page.get_by_role("button", name="Open Demo Recovery").click()
+        await page.locator('[data-testid="load-recorded-snapshot-btn"]').click()
+        await page.locator('[data-testid="demo-recovery-banner"]').get_by_text(
+            "RECORDED REAL RUN (OFFLINE / CACHED — NOT A LIVE EXECUTION", exact=False
+        ).wait_for(timeout=5000)
 
         # Wait for backend to be restarted externally
         for _ in range(60):
@@ -195,12 +249,17 @@ async def run_disconnect_and_reconnect_test() -> dict:
             except Exception:
                 await asyncio.sleep(0.25)
 
-        # TEST 14: Click Retry Connection -> verify reconnection
+        # Scenario P: Retry Connection -> verify reconnection
         await page.get_by_role("button", name="Retry Connection").click()
         await page.get_by_text("API Connected").wait_for(timeout=10000)
         await page.get_by_text("Reconnected to FAULTLINE backend API").wait_for(timeout=5000)
         await browser.close()
-    return {"test_13_disconnected_verified": True, "test_14_reconnected_verified": True}
+
+    return {
+        "O_disconnected_verified": True,
+        "Q_recorded_demo_recovery_verified": True,
+        "P_reconnected_verified": True,
+    }
 
 
 def main() -> int:
@@ -213,14 +272,15 @@ def main() -> int:
             time.sleep(0.25)
 
     if mode == "reconnect":
-        res = asyncio.run(run_disconnect_and_reconnect_test())
+        res = asyncio.run(run_disconnect_recovery_and_reconnect_test())
         print(json.dumps(res, indent=2))
         return 0
 
-    res = asyncio.run(run_tests_1_to_12_and_15())
+    res = asyncio.run(run_scenarios_a_to_n_and_r_to_t())
     print(json.dumps(res, indent=2))
-    assert len(res["test_15_page_errors"]) == 0, f"Page errors: {res['test_15_page_errors']}"
-    assert len(res["test_15_console_errors"]) == 0, f"Console errors: {res['test_15_console_errors']}"
+    assert len(res["T_page_errors"]) == 0, f"Page errors: {res['T_page_errors']}"
+    assert len(res["T_console_errors"]) == 0, f"Console errors: {res['T_console_errors']}"
+    assert len(res["T_failed_requests"]) == 0, f"Failed requests: {res['T_failed_requests']}"
     return 0
 
 

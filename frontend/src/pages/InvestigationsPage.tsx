@@ -275,17 +275,93 @@ export function InvestigationsPage({
                   </h2>
                   <ModeBadge mode={activeSession.sandbox_mode} />
                   <StatusBadge status={activeSession.status} />
+                  {(() => {
+                    const m = activeSession.execution_mode ?? activeSession.planner_mode;
+                    const badgeLabel = activeSession.provider_fallback_reason
+                      ? "FALLBACK MODE"
+                      : m === "llm_agent"
+                        ? "LIVE GEMINI AGENT"
+                        : "RULE-BASED PLANNER";
+                    const tone = activeSession.provider_fallback_reason
+                      ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
+                      : m === "llm_agent"
+                        ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
+                        : "border-slate-600 bg-slate-800/80 text-slate-200";
+                    return (
+                      <span
+                        data-testid="agent-mode-badge"
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${tone}`}
+                      >
+                        {badgeLabel}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="mt-1 text-xs text-slate-400 font-mono">
                   execution_mode={activeSession.execution_mode ?? activeSession.planner_mode} ·
-                  planner={activeSession.planner_mode}
+                  planner={activeSession.planner_mode} · workflow={activeSession.workflow_id}
                 </div>
+              </div>
+              <div className="font-mono text-[10px] text-slate-400">
+                Available tools: {tools.map((t) => t.name).join(", ") || "loading..."}
               </div>
             </div>
 
             {activeSession.provider_fallback_reason && (
               <div className="rounded border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
-                Provider fallback occurred: {activeSession.provider_fallback_reason}
+                FALLBACK MODE active — deterministic planner resumed safely:{" "}
+                {activeSession.provider_fallback_reason}
+              </div>
+            )}
+
+            {/* Sequential Investigation Decision Graph (PLAN -> EXECUTE -> OBSERVE -> VERIFY -> ADAPT) */}
+            {activeSession.steps.length > 0 && (
+              <div
+                className="rounded-lg border border-slate-800 bg-[#090b10] p-3.5 space-y-2.5"
+                data-testid="agent-decision-graph"
+              >
+                <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                  <span>Sequential Investigation Decision Graph</span>
+                  <span>
+                    {activeSession.experiments_executed ?? activeSession.steps.length} experiment steps
+                  </span>
+                </div>
+                <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+                  {activeSession.steps.map((step, idx) => {
+                    const verStatus =
+                      step.observation && typeof step.observation.status === "string"
+                        ? step.observation.status
+                        : undefined;
+                    return (
+                      <div key={`graph-${step.iteration}-${idx}`} className="flex items-center gap-2 shrink-0">
+                        <div className="w-48 rounded border border-slate-700/80 bg-[#10141c] p-2.5 text-[11px] space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-[10px] text-slate-400">
+                              STEP {step.iteration}
+                            </span>
+                            {verStatus && <StatusBadge status={verStatus} />}
+                          </div>
+                          <div className="font-mono font-semibold text-sky-300 truncate">
+                            {step.tool_name ?? step.action}
+                          </div>
+                          <div className="line-clamp-2 text-[10px] text-slate-400">
+                            {step.rationale}
+                          </div>
+                          {step.adaptation && (
+                            <div className="truncate font-mono text-[10px] text-amber-300">
+                              → {step.adaptation}
+                            </div>
+                          )}
+                        </div>
+                        {idx < activeSession.steps.length - 1 && (
+                          <span className="font-mono text-xs text-slate-600" aria-hidden="true">
+                            →
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

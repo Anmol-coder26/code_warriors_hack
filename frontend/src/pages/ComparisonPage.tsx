@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, evidenceFileUrl } from "../api";
+import { FaultCausalityGraph } from "../components/FaultCausalityGraph";
 import { IconColumns, IconDownload, IconPlay, IconRepeat } from "../components/Icons";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button, Card, LoadingState } from "../components/ui/Primitives";
@@ -7,25 +8,33 @@ import { useToast } from "../components/ui/Toast";
 import type {
   EvidenceItem,
   ExperimentName,
+  PageId,
   ReproducibilityResult,
   RunRecord,
   WorkflowConfig,
+  WorkflowEvent,
 } from "../types";
 
 interface ComparisonPageProps {
   workflows: WorkflowConfig[];
   runs: RunRecord[];
   onRunsChanged: () => void;
+  onOpenRun?: (runId: string, targetPage?: PageId) => void;
 }
 
 interface SideEvidence {
   run: RunRecord;
+  events: WorkflowEvent[];
+  evidence: EvidenceItem[];
   oracleRecords: Record<string, unknown>[];
   screenshots: EvidenceItem[];
 }
 
 async function loadSideEvidence(run: RunRecord): Promise<SideEvidence> {
-  const evList = await api.getRunEvidence(run.run_id);
+  const [evList, evts] = await Promise.all([
+    api.getRunEvidence(run.run_id),
+    api.getRunEvents(run.run_id),
+  ]);
   const screenshots = evList.filter((e) => e.kind === "screenshot");
   const finalOracle = evList.find((e) => e.filename === "oracle_final.json");
   let oracleRecords: Record<string, unknown>[] = [];
@@ -41,10 +50,15 @@ async function loadSideEvidence(run: RunRecord): Promise<SideEvidence> {
       oracleRecords = [];
     }
   }
-  return { run, oracleRecords, screenshots };
+  return { run, events: evts, evidence: evList, oracleRecords, screenshots };
 }
 
-export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPageProps) {
+export function ComparisonPage({
+  workflows,
+  runs,
+  onRunsChanged,
+  onOpenRun,
+}: ComparisonPageProps) {
   const { pushToast } = useToast();
   const [workflowId, setWorkflowId] = useState("ordering_sandbox");
   const [experiment, setExperiment] = useState<ExperimentName>("post_commit_response_loss");
@@ -288,6 +302,62 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
         )}
       </Card>
 
+      {/* Equivalent Conditions Verification & Scope Limitation */}
+      {(vulnSide || protSide) && (() => {
+        const sameWf =
+          vulnSide && protSide
+            ? vulnSide.run.workflow_id === protSide.run.workflow_id
+            : false;
+        const sameExp =
+          vulnSide && protSide
+            ? vulnSide.run.experiment === protSide.run.experiment
+            : false;
+        const modesOpposite =
+          vulnSide && protSide
+            ? vulnSide.run.sandbox_mode === "vulnerable" &&
+              protSide.run.sandbox_mode === "protected"
+            : false;
+        const comparable = Boolean(vulnSide && protSide && sameWf && sameExp && modesOpposite);
+        return (
+          <Card
+            className={`space-y-2 ${
+              comparable
+                ? "border-slate-700 bg-[#0d1118]"
+                : "border-amber-500/40 bg-amber-950/15"
+            }`}
+            data-testid="comparison-conditions-banner"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+                Comparison Condition Parity:{" "}
+                <span className={comparable ? "text-emerald-300" : "text-amber-300"}>
+                  {comparable
+                    ? "VERIFIED PARITY (SAME WORKFLOW & FAULT STRATEGY)"
+                    : "PARTIAL / NON-IDENTICAL CONDITIONS"}
+                </span>
+              </div>
+              {vulnSide && protSide && (
+                <div className="font-mono text-[10px] text-slate-400">
+                  {vulnSide.run.workflow_id} · {vulnSide.run.experiment}
+                </div>
+              )}
+            </div>
+            {!comparable && (
+              <p className="text-[11px] text-amber-200">
+                Comparison limitation: both Vulnerable and Protected runs under identical workflow
+                and experiment strategy are required for a strict side-by-side parity check.
+              </p>
+            )}
+            <p className="text-[11px] text-slate-400">
+              Scope boundary: passing a controlled Protected-mode experiment confirms idempotency
+              against this specific fault strategy and workflow invariant; it does{" "}
+              <span className="text-slate-200">not</span> imply the target application is
+              universally immune to all failure classes.
+            </p>
+          </Card>
+        );
+      })()}
+
       {/* Side-by-Side Columns */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {[
@@ -387,6 +457,13 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
                   </div>
                 </div>
 
+                <FaultCausalityGraph
+                  run={col.side.run}
+                  events={col.side.events}
+                  evidence={col.side.evidence}
+                  compact
+                />
+
                 {col.side.screenshots.length > 0 && (
                   <div>
                     <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -445,34 +522,60 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
             </div>
           </div>
 
-          {reproResult && (
-            <div className="rounded-md border border-sky-500/35 bg-[#090b10] p-4 space-y-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono font-semibold text-sky-300">
-                  {reproResult.reproduction_label}
-                </span>
-                {reproResult.protected_comparison && (
-                  <span className="font-mono text-emerald-300">
-                    Protected comparison: {reproResult.protected_comparison.status} (count=
-                    {reproResult.protected_comparison.actual_count})
-                  </span>
-                )}
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {reproResult.attempt_runs.map((a) => (
-                  <div
-                    key={a.run_id}
-                    className="flex items-center justify-between rounded border border-slate-800 px-2.5 py-1.5"
-                  >
-                    <span className="font-mono text-slate-300">
-                      Attempt {a.attempt} (count={a.actual_count ?? "—"})
+          {reproResult && (() => {
+            const completed = reproResult.attempt_runs.filter(
+              (a) => a.status === "passed" || a.status === "failed"
+            );
+            const incomplete = reproResult.attempt_runs.filter(
+              (a) => a.status !== "passed" && a.status !== "failed"
+            );
+            return (
+              <div className="rounded-md border border-sky-500/35 bg-[#090b10] p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono font-semibold text-sky-300">
+                      {reproResult.reproduction_label}
                     </span>
-                    <StatusBadge status={a.status} />
+                    <span className="ml-2 text-[11px] text-slate-400">
+                      ({reproResult.reproduced_count} of {completed.length} completed attempts
+                      reproduced the violation
+                      {incomplete.length > 0 ? `, ${incomplete.length} blocked/incomplete` : ""})
+                    </span>
                   </div>
-                ))}
+                  {reproResult.protected_comparison && (
+                    <span className="font-mono text-emerald-300">
+                      Protected comparison: {reproResult.protected_comparison.status} (count=
+                      {reproResult.protected_comparison.actual_count})
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {reproResult.attempt_runs.map((a) => (
+                    <div
+                      key={a.run_id}
+                      className="flex items-center justify-between gap-2 rounded border border-slate-800 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono text-slate-200">
+                          Attempt {a.attempt} (count={a.actual_count ?? "—"})
+                        </div>
+                        {onOpenRun && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRun(a.run_id, "evidence")}
+                            className="font-mono text-[10px] text-sky-400 hover:underline"
+                          >
+                            {a.run_id} → evidence
+                          </button>
+                        )}
+                      </div>
+                      <StatusBadge status={a.status} />
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </Card>
       )}
     </div>

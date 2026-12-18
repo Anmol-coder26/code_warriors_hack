@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { CoverageMatrix } from "../components/CoverageMatrix";
 import { IconBot, IconPlay, IconPresentation, IconReport, IconWorkflow } from "../components/Icons";
 import { ModeBadge, StatusBadge, formatIsoDateTime, formatIsoTime } from "../components/StatusBadge";
 import { Button, Card, EmptyState } from "../components/ui/Primitives";
 import type {
   AgentSession,
+  ExperimentName,
+  FaultStrategyMetadata,
   HealthResponse,
   PageId,
   RunRecord,
+  SandboxMode,
   WorkflowConfig,
   WorkflowEvent,
 } from "../types";
@@ -15,19 +19,23 @@ import type {
 interface OverviewPageProps {
   health: HealthResponse | null;
   workflows: WorkflowConfig[];
+  experiments?: FaultStrategyMetadata[];
   runs: RunRecord[];
   sessions: AgentSession[];
   onNavigate: (page: PageId) => void;
   onSelectRun: (runId: string, destination?: PageId) => void;
+  onStartPreset?: (workflowId: string, experiment: ExperimentName, mode: SandboxMode) => void;
 }
 
 export function OverviewPage({
   health,
   workflows,
+  experiments = [],
   runs,
   sessions,
   onNavigate,
   onSelectRun,
+  onStartPreset,
 }: OverviewPageProps) {
   const [latestEvents, setLatestEvents] = useState<WorkflowEvent[]>([]);
 
@@ -319,6 +327,20 @@ export function OverviewPage({
               </div>
             </Card>
           </div>
+
+          <CoverageMatrix
+            workflows={workflows}
+            experiments={experiments}
+            runs={runs}
+            onSelectRun={(runId) => onSelectRun(runId, "experiments")}
+            onStartExperiment={(wfId, exp, mode) => {
+              if (onStartPreset) {
+                onStartPreset(wfId, exp, mode);
+              } else {
+                onNavigate("experiments");
+              }
+            }}
+          />
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Latest Verified Findings */}

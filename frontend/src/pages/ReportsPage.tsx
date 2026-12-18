@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, reportDownloadUrl } from "../api";
 import { IconDownload } from "../components/Icons";
 import { ModeBadge, StatusBadge, formatIsoDateTime } from "../components/StatusBadge";
@@ -12,16 +12,44 @@ interface ReportsPageProps {
   onSelectRunId: (runId: string) => void;
 }
 
+type GroupKey = "none" | "workflow" | "experiment" | "mode" | "invariant";
+
 export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageProps) {
   const { pushToast } = useToast();
   const [viewMode, setViewMode] = useState<"structured" | "markdown" | "json">("structured");
+  const [groupBy, setGroupBy] = useState<GroupKey>("workflow");
+  const [modeFilter, setModeFilter] = useState<"all" | "vulnerable" | "protected">("all");
   const [report, setReport] = useState<BugReport | null>(null);
   const [markdown, setMarkdown] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const reportableRuns = runs.filter(
-    (r) => r.lifecycle_status === "completed" || r.lifecycle_status === "inconclusive"
+  const reportableRuns = useMemo(
+    () =>
+      runs.filter(
+        (r) =>
+          (r.lifecycle_status === "completed" || r.lifecycle_status === "inconclusive") &&
+          (modeFilter === "all" || r.sandbox_mode === modeFilter)
+      ),
+    [runs, modeFilter]
   );
+
+  const groupedRuns = useMemo(() => {
+    const groups = new Map<string, RunRecord[]>();
+    for (const r of reportableRuns) {
+      let key = "All Reports";
+      if (groupBy === "workflow") key = r.workflow_id;
+      else if (groupBy === "experiment") key = r.experiment;
+      else if (groupBy === "mode") key = r.sandbox_mode;
+      else if (groupBy === "invariant") {
+        key = r.verification?.invariant ?? "unverified";
+      }
+      const list = groups.get(key) ?? [];
+      list.push(r);
+      groups.set(key, list);
+    }
+    return Array.from(groups.entries());
+  }, [reportableRuns, groupBy]);
+
   const effectiveRunId = selectedRunId ?? reportableRuns[0]?.run_id ?? null;
 
   useEffect(() => {
@@ -63,37 +91,74 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4">
         <Card className="p-4 space-y-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            Generated Run Reports ({reportableRuns.length})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Findings & Reports ({reportableRuns.length})
+            </h2>
+            <div className="flex gap-1.5">
+              <select
+                aria-label="Group reports by"
+                value={groupBy}
+                onChange={(e) => setGroupBy(e.target.value as GroupKey)}
+                className="rounded border border-slate-700 bg-[#090b10] px-2 py-1 font-mono text-[10px] text-slate-200"
+              >
+                <option value="workflow">Group: Workflow</option>
+                <option value="experiment">Group: Strategy</option>
+                <option value="invariant">Group: Invariant</option>
+                <option value="mode">Group: Mode</option>
+                <option value="none">Flat List</option>
+              </select>
+              <select
+                aria-label="Filter reports by mode"
+                value={modeFilter}
+                onChange={(e) =>
+                  setModeFilter(e.target.value as "all" | "vulnerable" | "protected")
+                }
+                className="rounded border border-slate-700 bg-[#090b10] px-2 py-1 font-mono text-[10px] text-slate-200"
+              >
+                <option value="all">All modes</option>
+                <option value="vulnerable">vulnerable</option>
+                <option value="protected">protected</option>
+              </select>
+            </div>
+          </div>
           {reportableRuns.length === 0 ? (
             <p className="text-xs text-slate-500">
               Complete an experiment run to generate an evidence-backed report.
             </p>
           ) : (
-            <div className="max-h-[520px] space-y-1.5 overflow-y-auto pr-1">
-              {reportableRuns.map((r) => (
-                <button
-                  key={r.run_id}
-                  type="button"
-                  onClick={() => onSelectRunId(r.run_id)}
-                  className={`w-full rounded border p-2.5 text-left text-xs ${
-                    effectiveRunId === r.run_id
-                      ? "border-sky-500/60 bg-slate-900"
-                      : "border-slate-800 bg-[#090b10] hover:border-slate-700"
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-mono">
-                    <span className="text-slate-200">{r.run_id}</span>
-                    <StatusBadge status={r.verification?.status} />
-                  </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>
-                      {r.workflow_id} · {r.experiment}
-                    </span>
-                    <ModeBadge mode={r.sandbox_mode} />
-                  </div>
-                </button>
+            <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
+              {groupedRuns.map(([groupLabel, groupItems]) => (
+                <div key={groupLabel} className="space-y-1.5">
+                  {groupBy !== "none" && (
+                    <div className="font-mono text-[10px] uppercase tracking-wider text-sky-400">
+                      {groupLabel} ({groupItems.length})
+                    </div>
+                  )}
+                  {groupItems.map((r) => (
+                    <button
+                      key={r.run_id}
+                      type="button"
+                      onClick={() => onSelectRunId(r.run_id)}
+                      className={`w-full rounded border p-2.5 text-left text-xs ${
+                        effectiveRunId === r.run_id
+                          ? "border-sky-500/60 bg-slate-900"
+                          : "border-slate-800 bg-[#090b10] hover:border-slate-700"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-mono">
+                        <span className="text-slate-200">{r.run_id}</span>
+                        <StatusBadge status={r.verification?.status} />
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+                        <span>
+                          {r.workflow_id} · {r.experiment}
+                        </span>
+                        <ModeBadge mode={r.sandbox_mode} />
+                      </div>
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           )}
@@ -241,14 +306,26 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
                   </ol>
                 </div>
 
-                {/* POTENTIAL EXPLANATION */}
-                <div className="rounded border border-amber-500/30 bg-amber-950/15 p-3.5">
-                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                    POTENTIAL EXPLANATION (Not Independently Verified Fact · {report.ai_mode})
+                {/* EVIDENCE-SUPPORTED INTERPRETATION */}
+                <div className="rounded border border-sky-500/30 bg-sky-950/15 p-3.5 space-y-1">
+                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                    EVIDENCE-SUPPORTED INTERPRETATION
                   </div>
-                  <p className="mt-1.5 text-slate-300">
+                  <p className="text-slate-300">
+                    {report.bug_reproduced
+                      ? `Based on verified SQLite state (${report.verification_result.actual_count} persisted vs expected max ${report.verification_result.expected_max_count}) under "${report.experiment}" fault injection, retrying logical operation "${report.classification?.affected_operation ?? "unknown"}" mutated backend state multiple times instead of deduplicating by operation ID.`
+                      : `Observed SQLite count (${report.verification_result.actual_count}) stayed within invariant bound (${report.verification_result.expected_max_count}) under "${report.experiment}".`}
+                  </p>
+                </div>
+
+                {/* UNVERIFIED HYPOTHESIS */}
+                <div className="rounded border border-amber-500/30 bg-amber-950/15 p-3.5 space-y-1">
+                  <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    UNVERIFIED HYPOTHESIS (Requires Developer Review · mode: {report.ai_mode})
+                  </div>
+                  <p className="text-slate-300">
                     {report.potential_explanation ??
-                      "No separate speculative explanation generated for this run."}
+                      "No unverified model hypothesis attached to this deterministic report."}
                   </p>
                 </div>
 

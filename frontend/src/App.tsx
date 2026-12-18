@@ -1,18 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { LoadingState } from "./components/ui/Primitives";
 import { ToastProvider, useToast } from "./components/ui/Toast";
-import { ComparisonPage } from "./pages/ComparisonPage";
-import { DemoGuidePage } from "./pages/DemoGuidePage";
-import { EvidenceLibraryPage } from "./pages/EvidenceLibraryPage";
-import { ExperimentsPage } from "./pages/ExperimentsPage";
-import { InvestigationsPage } from "./pages/InvestigationsPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { ReportsPage } from "./pages/ReportsPage";
-import { RunHistoryPage } from "./pages/RunHistoryPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { WorkflowsPage } from "./pages/WorkflowsPage";
 import type {
   AgentSession,
   ExperimentName,
@@ -24,6 +16,34 @@ import type {
   UserPreferences,
   WorkflowConfig,
 } from "./types";
+
+const DemoGuidePage = lazy(() =>
+  import("./pages/DemoGuidePage").then((m) => ({ default: m.DemoGuidePage }))
+);
+const WorkflowsPage = lazy(() =>
+  import("./pages/WorkflowsPage").then((m) => ({ default: m.WorkflowsPage }))
+);
+const ExperimentsPage = lazy(() =>
+  import("./pages/ExperimentsPage").then((m) => ({ default: m.ExperimentsPage }))
+);
+const ComparisonPage = lazy(() =>
+  import("./pages/ComparisonPage").then((m) => ({ default: m.ComparisonPage }))
+);
+const InvestigationsPage = lazy(() =>
+  import("./pages/InvestigationsPage").then((m) => ({ default: m.InvestigationsPage }))
+);
+const RunHistoryPage = lazy(() =>
+  import("./pages/RunHistoryPage").then((m) => ({ default: m.RunHistoryPage }))
+);
+const EvidenceLibraryPage = lazy(() =>
+  import("./pages/EvidenceLibraryPage").then((m) => ({ default: m.EvidenceLibraryPage }))
+);
+const ReportsPage = lazy(() =>
+  import("./pages/ReportsPage").then((m) => ({ default: m.ReportsPage }))
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
+);
 
 const PREFS_STORAGE_KEY = "faultline_ui_preferences_v1";
 
@@ -71,6 +91,7 @@ function FaultlineWorkspace() {
     useState<ExperimentName>("post_commit_response_loss");
 
   const wasDisconnectedRef = useRef(false);
+  const inFlightLoadRef = useRef<Promise<void> | null>(null);
 
   // Sync theme class on <html>
   useEffect(() => {
@@ -90,38 +111,44 @@ function FaultlineWorkspace() {
   }, [preferences]);
 
   const loadWorkspaceData = useCallback(async () => {
-    setIsRefreshing(true);
-    try {
-      const [h, wfs, exps, runList, agentList] = await Promise.all([
-        api.getHealth(),
-        api.getWorkflows(),
-        api.getExperiments(),
-        api.listRuns(100),
-        api.listAgentSessions(),
-      ]);
-      setHealth(h);
-      setWorkflows(wfs);
-      setExperiments(exps);
-      setRuns(runList);
-      setSessions(agentList);
-      setBackendReachable(true);
-      setConnectionError(null);
-      if (wasDisconnectedRef.current) {
-        wasDisconnectedRef.current = false;
-        pushToast("Reconnected to FAULTLINE backend API", "success");
+    if (inFlightLoadRef.current) return inFlightLoadRef.current;
+    const task = (async () => {
+      setIsRefreshing(true);
+      try {
+        const [h, wfs, exps, runList, agentList] = await Promise.all([
+          api.getHealth(),
+          api.getWorkflows(),
+          api.getExperiments(),
+          api.listRuns(100),
+          api.listAgentSessions(),
+        ]);
+        setHealth(h);
+        setWorkflows(wfs);
+        setExperiments(exps);
+        setRuns(runList);
+        setSessions(agentList);
+        setBackendReachable(true);
+        setConnectionError(null);
+        if (wasDisconnectedRef.current) {
+          wasDisconnectedRef.current = false;
+          pushToast("Reconnected to FAULTLINE backend API", "success");
+        }
+      } catch (err) {
+        wasDisconnectedRef.current = true;
+        setBackendReachable(false);
+        setHealth(null);
+        setConnectionError(
+          err instanceof Error
+            ? `Backend API unavailable (${err.message}). Start backend at http://127.0.0.1:8000 and retry.`
+            : "Backend API unavailable."
+        );
+      } finally {
+        setIsRefreshing(false);
+        inFlightLoadRef.current = null;
       }
-    } catch (err) {
-      wasDisconnectedRef.current = true;
-      setBackendReachable(false);
-      setHealth(null);
-      setConnectionError(
-        err instanceof Error
-          ? `Backend API unavailable (${err.message}). Start backend at http://127.0.0.1:8000 and retry.`
-          : "Backend API unavailable."
-      );
-    } finally {
-      setIsRefreshing(false);
-    }
+    })();
+    inFlightLoadRef.current = task;
+    return task;
   }, [pushToast]);
 
   useEffect(() => {
@@ -188,13 +215,22 @@ function FaultlineWorkspace() {
             className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-950/35 px-4 py-2.5 text-xs text-red-200 sm:mx-6"
           >
             <span>{connectionError}</span>
-            <button
-              type="button"
-              onClick={() => void loadWorkspaceData()}
-              className="rounded border border-red-400/50 bg-red-950/60 px-2.5 py-1 font-medium text-red-100 hover:bg-red-900/60"
-            >
-              Retry Connection
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setCurrentPage("demo")}
+                className="rounded border border-amber-400/50 bg-amber-950/60 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-900/60"
+              >
+                Open Demo Recovery
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadWorkspaceData()}
+                className="rounded border border-red-400/50 bg-red-950/60 px-2.5 py-1 font-medium text-red-100 hover:bg-red-900/60"
+              >
+                Retry Connection
+              </button>
+            </div>
           </div>
         )}
 
@@ -204,93 +240,101 @@ function FaultlineWorkspace() {
               <OverviewPage
                 health={health}
                 workflows={workflows}
+                experiments={experiments}
                 runs={runs}
                 sessions={sessions}
                 onNavigate={setCurrentPage}
                 onSelectRun={handleSelectRun}
+                onStartPreset={(wfId, exp, mode) => handleLaunchWorkflow(wfId, mode, exp)}
               />
             )}
 
-            {currentPage === "demo" && (
-              <DemoGuidePage
-                runs={runs}
-                onRunsChanged={handleRunsChanged}
-                onSelectRun={handleSelectRun}
-                onNavigate={setCurrentPage}
-              />
-            )}
+            <Suspense fallback={<LoadingState label="Loading workspace..." />}>
+              {currentPage === "demo" && (
+                <DemoGuidePage
+                  runs={runs}
+                  workflows={workflows}
+                  backendReachable={backendReachable}
+                  onRetryConnection={() => void loadWorkspaceData()}
+                  onRunsChanged={handleRunsChanged}
+                  onSelectRun={handleSelectRun}
+                  onNavigate={setCurrentPage}
+                />
+              )}
 
-            {currentPage === "workflows" && (
-              <WorkflowsPage workflows={workflows} onLaunchWorkflow={handleLaunchWorkflow} />
-            )}
+              {currentPage === "workflows" && (
+                <WorkflowsPage workflows={workflows} onLaunchWorkflow={handleLaunchWorkflow} />
+              )}
 
-            {currentPage === "experiments" && (
-              <ExperimentsPage
-                workflows={workflows}
-                experiments={experiments}
-                initialWorkflowId={launchWorkflowId}
-                initialMode={launchMode}
-                initialExperiment={launchExperiment}
-                selectedRunId={selectedRunId}
-                onSelectRunId={setSelectedRunId}
-                onRunsChanged={handleRunsChanged}
-                onNavigate={setCurrentPage}
-              />
-            )}
+              {currentPage === "experiments" && (
+                <ExperimentsPage
+                  workflows={workflows}
+                  experiments={experiments}
+                  initialWorkflowId={launchWorkflowId}
+                  initialMode={launchMode}
+                  initialExperiment={launchExperiment}
+                  selectedRunId={selectedRunId}
+                  onSelectRunId={setSelectedRunId}
+                  onRunsChanged={handleRunsChanged}
+                  onNavigate={setCurrentPage}
+                />
+              )}
 
-            {currentPage === "compare" && (
-              <ComparisonPage
-                workflows={workflows}
-                runs={runs}
-                onRunsChanged={handleRunsChanged}
-              />
-            )}
+              {currentPage === "compare" && (
+                <ComparisonPage
+                  workflows={workflows}
+                  runs={runs}
+                  onRunsChanged={handleRunsChanged}
+                  onOpenRun={handleSelectRun}
+                />
+              )}
 
-            {currentPage === "investigations" && (
-              <InvestigationsPage
-                health={health}
-                workflows={workflows}
-                sessions={sessions}
-                onRunsChanged={handleRunsChanged}
-                onSelectRun={handleSelectRun}
-              />
-            )}
+              {currentPage === "investigations" && (
+                <InvestigationsPage
+                  health={health}
+                  workflows={workflows}
+                  sessions={sessions}
+                  onRunsChanged={handleRunsChanged}
+                  onSelectRun={handleSelectRun}
+                />
+              )}
 
-            {currentPage === "history" && (
-              <RunHistoryPage runs={runs} onSelectRun={handleSelectRun} />
-            )}
+              {currentPage === "history" && (
+                <RunHistoryPage runs={runs} onSelectRun={handleSelectRun} />
+              )}
 
-            {currentPage === "evidence" && (
-              <EvidenceLibraryPage
-                runs={runs}
-                selectedRunId={selectedRunId}
-                onSelectRunId={setSelectedRunId}
-              />
-            )}
+              {currentPage === "evidence" && (
+                <EvidenceLibraryPage
+                  runs={runs}
+                  selectedRunId={selectedRunId}
+                  onSelectRunId={setSelectedRunId}
+                />
+              )}
 
-            {currentPage === "reports" && (
-              <ReportsPage
-                runs={runs}
-                selectedRunId={selectedRunId}
-                onSelectRunId={setSelectedRunId}
-              />
-            )}
+              {currentPage === "reports" && (
+                <ReportsPage
+                  runs={runs}
+                  selectedRunId={selectedRunId}
+                  onSelectRunId={setSelectedRunId}
+                />
+              )}
 
-            {currentPage === "settings" && (
-              <SettingsPage
-                health={health}
-                workflows={workflows}
-                experiments={experiments}
-                backendReachable={backendReachable}
-                preferences={preferences}
-                onUpdatePreferences={(next) => {
-                  setPreferences(next);
-                  setLaunchWorkflowId(next.defaultWorkflowId);
-                  setLaunchMode(next.defaultSandboxMode);
-                }}
-                onRefresh={() => void loadWorkspaceData()}
-              />
-            )}
+              {currentPage === "settings" && (
+                <SettingsPage
+                  health={health}
+                  workflows={workflows}
+                  experiments={experiments}
+                  backendReachable={backendReachable}
+                  preferences={preferences}
+                  onUpdatePreferences={(next) => {
+                    setPreferences(next);
+                    setLaunchWorkflowId(next.defaultWorkflowId);
+                    setLaunchMode(next.defaultSandboxMode);
+                  }}
+                  onRefresh={() => void loadWorkspaceData()}
+                />
+              )}
+            </Suspense>
           </div>
         </main>
       </div>
