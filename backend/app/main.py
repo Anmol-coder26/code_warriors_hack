@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.agent.orchestrator import InvestigationAgent
 from backend.app.agent.registry import AllowlistedToolRegistry
 from backend.app.api.routes import build_api_router
+from backend.app.atlassian.routes import build_forge_router
+from backend.app.atlassian.store import ForgeStore
 from backend.app.core.config import Settings, get_settings
 from backend.app.database.store import FaultlineStore
 from backend.app.engine.experiments.runner import RunManager
@@ -65,6 +67,8 @@ def create_app(
 
     fastapi_app.state.settings = resolved_settings
     fastapi_app.state.store = store
+    forge_store = ForgeStore(db_path=resolved_settings.faultline_db_path)
+    fastapi_app.state.forge_store = forge_store
     fastapi_app.state.workflow_registry = resolved_workflows
     fastapi_app.state.run_manager = run_manager
     fastapi_app.state.registry = registry
@@ -77,6 +81,14 @@ def create_app(
             run_manager=run_manager,
             registry=registry,
             agent=agent,
+        )
+    )
+    fastapi_app.include_router(
+        build_forge_router(
+            settings=resolved_settings,
+            store=store,
+            forge_store=forge_store,
+            run_manager=run_manager,
         )
     )
     return fastapi_app

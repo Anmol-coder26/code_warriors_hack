@@ -40,6 +40,8 @@ sandbox/data/*
 node_modules/
 frontend/dist/
 frontend/.vite/
+atlassian/static/
+atlassian/.forge/
 *.tsbuildinfo
 npm-debug.log*
 

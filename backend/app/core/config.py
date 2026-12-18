@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     agent_max_iterations: int = Field(default=6, ge=1, le=20)
     agent_max_duration_seconds: int = Field(default=120, ge=10, le=600)
 
+    forge_app_id: str = Field(default="")
+    forge_auth_required: bool = Field(default=False)
+    forge_jwks_url: str = Field(
+        default="https://forge.cdn.prod.atlassian-dev.net/.well-known/jwks.json"
+    )
+    forge_rate_limit_rpm: int = Field(default=120, ge=5, le=2000)
+    forge_max_runs_per_install_hour: int = Field(default=40, ge=1, le=500)
+    mount_embedded_sandbox: bool = Field(default=False)
+
     @field_validator("sandbox_base_url")
     @classmethod
     def validate_loopback_sandbox(cls, v: str) -> str:

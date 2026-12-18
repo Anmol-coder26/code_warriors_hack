@@ -1,0 +1,12 @@
+.venv/
+node_modules/
+atlassian/node_modules/
+atlassian/ui-src/node_modules/
+frontend/
+artifacts/
+backend/data/
+sandbox/data/
+*.bundle
+.git/
+.pytest_cache/
+__pycache__/

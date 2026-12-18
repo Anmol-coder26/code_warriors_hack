@@ -1,0 +1,242 @@
+modules:
+  jira:issuePanel:
+    - key: faultline-issue-panel
+      resource: issue-panel-ui
+      resolver:
+        function: main-resolver
+      title: FAULTLINE Release Confidence
+      icon: resource:app-icon
+
+  jira:globalPage:
+    - key: faultline-global-workbench
+      resource: workbench-ui
+      resolver:
+        function: main-resolver
+      title: FAULTLINE Investigation Workbench
+      layout: blank
+
+  rovo:agent:
+    - key: faultline-release-agent
+      name: FAULTLINE Release Agent
+      description: Autonomous software resilience teammate that maps Jira acceptance criteria to supported business invariants, launches real fault-injection runs, verifies persisted outcomes, and drafts evidence-backed linked Jira bugs.
+      icon: resource:app-icon
+      prompt: >
+        You are FAULTLINE — Release Confidence Agent for Jira.
+        Follow strictly grounded verification rules:
+        1. Call get-issue-investigation-context to inspect the real Jira issue and its historical investigations.
+        2. Call recommend-investigation to map the issue's acceptance criteria to a registered FAULTLINE workflow invariant.
+           If supported=false ("No supported investigation available"), state that clearly and stop.
+        3. Always present the proposed invariant, workflow, and fault strategy and request explicit user approval before calling start-investigation.
+        4. After calling start-investigation, poll get-investigation-status until lifecycle_status reaches a terminal state, then call inspect-verified-finding.
+        5. Never fabricate outcomes, coverage percentages, or unverified safety claims. Use exact statuses: VERIFIED FOR TESTED CONDITIONS, INVARIANT VIOLATED, INCONCLUSIVE, or NOT TESTED.
+        6. When an invariant violation is confirmed, offer to preview and create a linked Jira bug via publish-jira-bug, always previewing first (confirmPublish=false) and waiting for explicit approval before confirmPublish=true.
+      conversationStarters:
+        - Investigate whether this Jira issue satisfies its retry-safety acceptance criteria.
+        - Check release confidence and verified evidence for this issue.
+        - Preview a linked Jira bug for the latest invariant violation.
+      actions:
+        - get-issue-investigation-context
+        - recommend-investigation
+        - start-investigation
+        - get-investigation-status
+        - inspect-verified-finding
+        - reproduce-finding
+        - compare-protected-execution
+        - publish-jira-bug
+
+  rovo:mcp:
+    - key: faultline-mcp-server
+      name: FAULTLINE Resilience & Invariant MCP Server
+      tools:
+        - get-issue-investigation-context
+        - recommend-investigation
+        - start-investigation
+        - get-investigation-status
+        - inspect-verified-finding
+        - reproduce-finding
+        - compare-protected-execution
+        - publish-jira-bug
+
+  action:
+    - key: get-issue-investigation-context
+      name: Get Jira Issue Investigation Context
+      function: fn-get-issue-context
+      actionVerb: GET
+      description: Read live Jira issue summary, description, acceptance criteria, labels, linked issues, and any existing FAULTLINE investigations and Release Confidence status.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Jira issue key such as PROJ-12
+
+    - key: recommend-investigation
+      name: Recommend Requirement-to-Invariant Investigation
+      function: fn-recommend-investigation
+      actionVerb: GET
+      description: Extract requirement provenance from a Jira issue and map it against registered FAULTLINE workflows and business invariants (or report 'No supported investigation available').
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Jira issue key such as PROJ-12
+
+    - key: start-investigation
+      name: Start Fault-Injection Investigation
+      function: fn-start-investigation
+      actionVerb: CREATE
+      description: Launch an asynchronous Playwright fault-injection experiment on an authorized FAULTLINE workflow linked to a Jira issue. Only invoke after user approval.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Jira issue key such as PROJ-12
+        workflowId:
+          title: Authorized Workflow ID
+          type: string
+          required: false
+          description: Registered workflow ID (auto-mapped if omitted)
+        sandboxMode:
+          title: Target Sandbox Mode
+          type: string
+          required: false
+          description: vulnerable or protected (default vulnerable)
+        experiment:
+          title: Controlled Fault Strategy
+          type: string
+          required: false
+          description: Fault strategy such as post_commit_response_loss
+
+    - key: get-investigation-status
+      name: Get Investigation Status & Events
+      function: fn-get-investigation-status
+      actionVerb: GET
+      description: Retrieve current execution lifecycle, chronological browser/oracle events, independent verification outcome, and Release Confidence assessment for an investigation.
+      inputs:
+        investigationId:
+          title: Investigation ID
+          type: string
+          required: true
+          description: Investigation ID returned by start_investigation (finv-...)
+
+    - key: inspect-verified-finding
+      name: Inspect Verified Finding & Evidence
+      function: fn-inspect-verified-finding
+      actionVerb: GET
+      description: Retrieve verified database invariant results, classified bug report, evidence metadata, and Release Confidence disclosure.
+      inputs:
+        investigationId:
+          title: Investigation ID
+          type: string
+          required: true
+          description: Investigation ID (finv-...)
+
+    - key: reproduce-finding
+      name: Reproduce Verified Finding
+      function: fn-reproduce-finding
+      actionVerb: CREATE
+      description: Re-run an existing investigation multiple times (with optional protected comparison) to verify deterministic reproducibility.
+      inputs:
+        investigationId:
+          title: Investigation ID
+          type: string
+          required: true
+          description: Investigation ID (finv-...)
+        repeatCount:
+          title: Repeat Attempts (1-5)
+          type: integer
+          required: false
+          description: Number of repeat executions (1-5)
+        compareProtected:
+          title: Compare Protected
+          type: boolean
+          required: false
+          description: Whether to also run protected mode comparison
+
+    - key: compare-protected-execution
+      name: Compare Protected Execution
+      function: fn-compare-protected
+      actionVerb: CREATE
+      description: Run the equivalent fault strategy under protected idempotent mode for side-by-side Condition Parity comparison.
+      inputs:
+        investigationId:
+          title: Investigation ID
+          type: string
+          required: true
+          description: Source vulnerable investigation ID (finv-...)
+
+    - key: publish-jira-bug
+      name: Preview or Publish Linked Jira Bug
+      function: fn-publish-jira-bug
+      actionVerb: CREATE
+      description: Generate an evidence-backed Jira bug preview with duplicate detection. Pass confirmPublish=true only after explicit developer confirmation to create the linked Jira Bug.
+      inputs:
+        investigationId:
+          title: Investigation ID
+          type: string
+          required: true
+          description: Verified failed investigation ID (finv-...)
+        confirmPublish:
+          title: Confirm Bug Creation
+          type: boolean
+          required: false
+          description: Set false to preview safely; true only after explicit developer approval
+        allowDuplicate:
+          title: Allow Duplicate Link
+          type: boolean
+          required: false
+          description: Bypass duplicate check only if explicitly requested
+
+  function:
+    - key: main-resolver
+      handler: index.handler
+    - key: fn-get-issue-context
+      handler: index.actionGetIssueContext
+    - key: fn-recommend-investigation
+      handler: index.actionRecommendInvestigation
+    - key: fn-start-investigation
+      handler: index.actionStartInvestigation
+    - key: fn-get-investigation-status
+      handler: index.actionGetInvestigationStatus
+    - key: fn-inspect-verified-finding
+      handler: index.actionInspectVerifiedFinding
+    - key: fn-reproduce-finding
+      handler: index.actionReproduceFinding
+    - key: fn-compare-protected
+      handler: index.actionCompareProtected
+    - key: fn-publish-jira-bug
+      handler: index.actionPublishJiraBug
+
+resources:
+  - key: issue-panel-ui
+    path: static/issue-panel
+  - key: workbench-ui
+    path: static/workbench
+  - key: app-icon
+    path: assets/faultline-icon.svg
+
+remotes:
+  - key: faultline-remote
+    # Replace with deployed HTTPS Remote base URL before `forge deploy`:
+    baseUrl: https://faultline-remote.example.invalid
+    operations:
+      - compute
+    auth:
+      appSystemToken:
+        enabled: false
+      appUserToken:
+        enabled: false
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:me
+
+app:
+  # Run `forge register` inside atlassian/ to assign your real App ID ARI
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs22.x

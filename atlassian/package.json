@@ -1,0 +1,22 @@
+{
+  "name": "faultline-forge-app",
+  "version": "1.0.0",
+  "description": "FAULTLINE — AI-Powered Release Confidence for Jira (Forge Issue Panel, Global Workbench, Rovo Agent, and Atlassian MCP Tools)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:backend": "tsc -p tsconfig.json",
+    "build:ui": "cd ui-src && npm run build",
+    "build": "npm run build:backend && npm run build:ui",
+    "lint": "forge lint"
+  },
+  "dependencies": {
+    "@forge/api": "^6.0.0",
+    "@forge/resolver": "^1.7.0"
+  },
+  "devDependencies": {
+    "@forge/cli": "^14.2.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
