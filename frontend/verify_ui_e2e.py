@@ -83,8 +83,12 @@ async def run_workbench_product_suite() -> dict:
         causal = page.locator('[data-testid="fault-causality-graph"]')
         await causal.locator('[data-testid="causal-node-fault_injection"]').click()
         insp_text = await causal.locator('[data-testid="causal-node-inspector"]').inner_text()
+        assert "SERVER COMMITTED OPERATION" in insp_text
         assert "RESPONSE INTERRUPTED" in insp_text
-        assert "RETRY WITH SAME LOGICAL ID" in insp_text
+        assert "CLIENT OBSERVED AMBIGUOUS FAILURE" in insp_text
+        await causal.locator('[data-testid="causal-node-client_observation"]').click()
+        insp_client = await causal.locator('[data-testid="causal-node-inspector"]').inner_text()
+        assert "RETRY WITH SAME LOGICAL ID" in insp_client
         await page.wait_for_load_state("networkidle")
         await page.screenshot(path=str(SCREENSHOT_DIR / "wb_03_finding_and_causal.png"))
         results["C_D_G_finding_causal_and_invariant"] = True
