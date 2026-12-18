@@ -99,6 +99,23 @@ $env:PYTHONPATH = "."
 - Backend API & Swagger: `http://127.0.0.1:8000/docs`
 - Developer Console: `http://127.0.0.1:5173`
 
+### Frontend Development & Verification (`frontend/`)
+
+```bash
+cd frontend
+npm install
+npm run dev      # Starts Vite dev server at http://127.0.0.1:5173 (proxies /api -> 127.0.0.1:8000)
+npx tsc --noEmit # TypeScript verification
+npm run build    # Production bundle output to frontend/dist/
+```
+
+To execute the live Playwright full-stack UI check (with Sandbox on `:8001`, Backend on `:8000`, and Vite on `:5173` running):
+```powershell
+.\.venv\Scripts\python.exe frontend/verify_ui_e2e.py full
+```
+
+Frontend workspaces included: **Overview**, **Workflows**, **Experiments** (live SSE/polling monitor + signature verification + repeatability), **Compare Modes** (Vulnerable vs Protected side-by-side DB & screenshot view), **Investigations** (bounded agent trace), **Run History**, **Evidence Library** (lightbox & sanitized JSON), **Reports** (JSON/Markdown viewer & export), and **Settings**.
+
 ## Enabling Gemini AI Mode (Optional)
 
 When `GEMINI_API_KEY` is unset, `GET /api/health` reports `"execution_mode": "rule_based"`. To enable live Gemini structured-output decisions:
