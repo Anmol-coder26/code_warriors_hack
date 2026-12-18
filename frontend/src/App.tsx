@@ -46,6 +46,38 @@ const SettingsPage = lazy(() =>
 );
 
 const PREFS_STORAGE_KEY = "faultline_ui_preferences_v1";
+const NAV_STORAGE_KEY = "faultline_nav_state_v1";
+
+const VALID_PAGES: PageId[] = [
+  "overview",
+  "demo",
+  "workflows",
+  "experiments",
+  "compare",
+  "investigations",
+  "history",
+  "evidence",
+  "reports",
+  "settings",
+];
+
+function loadNavState(): { page: PageId; selectedRunId: string | null } {
+  try {
+    const raw = window.sessionStorage.getItem(NAV_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { page?: string; selectedRunId?: string | null };
+      if (parsed.page && VALID_PAGES.includes(parsed.page as PageId)) {
+        return {
+          page: parsed.page as PageId,
+          selectedRunId: typeof parsed.selectedRunId === "string" ? parsed.selectedRunId : null,
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { page: "overview", selectedRunId: null };
+}
 
 function loadPreferences(): UserPreferences {
   try {
@@ -71,7 +103,8 @@ function loadPreferences(): UserPreferences {
 function FaultlineWorkspace() {
   const { pushToast } = useToast();
   const [preferences, setPreferences] = useState<UserPreferences>(loadPreferences);
-  const [currentPage, setCurrentPage] = useState<PageId>("overview");
+  const initialNav = useRef(loadNavState());
+  const [currentPage, setCurrentPage] = useState<PageId>(initialNav.current.page);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -84,7 +117,7 @@ function FaultlineWorkspace() {
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
 
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(initialNav.current.selectedRunId);
   const [launchWorkflowId, setLaunchWorkflowId] = useState(preferences.defaultWorkflowId);
   const [launchMode, setLaunchMode] = useState<SandboxMode>(preferences.defaultSandboxMode);
   const [launchExperiment, setLaunchExperiment] =
@@ -92,6 +125,17 @@ function FaultlineWorkspace() {
 
   const wasDisconnectedRef = useRef(false);
   const inFlightLoadRef = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        NAV_STORAGE_KEY,
+        JSON.stringify({ page: currentPage, selectedRunId })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentPage, selectedRunId]);
 
   // Sync theme class on <html>
   useEffect(() => {
@@ -306,6 +350,7 @@ function FaultlineWorkspace() {
               {currentPage === "evidence" && (
                 <EvidenceLibraryPage
                   runs={runs}
+                  workflows={workflows}
                   selectedRunId={selectedRunId}
                   onSelectRunId={setSelectedRunId}
                 />

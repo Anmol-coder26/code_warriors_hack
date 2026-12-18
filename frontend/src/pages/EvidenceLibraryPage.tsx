@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { api, evidenceFileUrl } from "../api";
 import { StatusBadge, formatIsoDateTime, formatIsoTime } from "../components/StatusBadge";
 import { Button, Card, EmptyState, JsonViewer, LoadingState, Modal } from "../components/ui/Primitives";
-import type { EvidenceItem, RunRecord, WorkflowEvent } from "../types";
+import type { EvidenceItem, RunRecord, WorkflowConfig, WorkflowEvent } from "../types";
 
 interface EvidenceLibraryPageProps {
   runs: RunRecord[];
+  workflows?: WorkflowConfig[];
   selectedRunId: string | null;
   onSelectRunId: (runId: string) => void;
 }
@@ -20,6 +21,7 @@ type KindFilter =
 
 export function EvidenceLibraryPage({
   runs,
+  workflows = [],
   selectedRunId,
   onSelectRunId,
 }: EvidenceLibraryPageProps) {
@@ -28,6 +30,9 @@ export function EvidenceLibraryPage({
   const [experimentFilter, setExperimentFilter] = useState("all");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>([]);
   const [runEvents, setRunEvents] = useState<WorkflowEvent[]>([]);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [inspectedJson, setInspectedJson] = useState<{
     item: EvidenceItem;
     payload: unknown;
@@ -35,6 +40,25 @@ export function EvidenceLibraryPage({
   const [lightboxShot, setLightboxShot] = useState<EvidenceItem | null>(null);
   const [zoomScale, setZoomScale] = useState<1 | 1.5 | 2>(1);
   const [loading, setLoading] = useState(false);
+
+  const workflowOptions = useMemo(() => {
+    const ids = new Set<string>(workflows.map((w) => w.workflow_id));
+    for (const r of runs) ids.add(r.workflow_id);
+    return Array.from(ids);
+  }, [workflows, runs]);
+
+  const experimentOptions = useMemo(() => {
+    const exps = new Set<string>([
+      "post_commit_response_loss",
+      "baseline_normal",
+      "pre_request_interruption",
+      "delayed_response",
+      "repeated_submission",
+      "refresh_during_operation",
+    ]);
+    for (const r of runs) exps.add(r.experiment);
+    return Array.from(exps);
+  }, [runs]);
 
   const effectiveRunId = selectedRunId ?? runs[0]?.run_id ?? null;
 
@@ -52,21 +76,26 @@ export function EvidenceLibraryPage({
     if (!effectiveRunId) {
       setEvidenceItems([]);
       setRunEvents([]);
+      setEvidenceError(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
     setInspectedJson(null);
+    setEvidenceError(null);
+    setJsonError(null);
+    setBrokenImages({});
     void Promise.all([api.getRunEvidence(effectiveRunId), api.getRunEvents(effectiveRunId)])
       .then(([evs, evts]) => {
         if (cancelled) return;
         setEvidenceItems(evs);
         setRunEvents(evts);
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
         setEvidenceItems([]);
         setRunEvents([]);
+        setEvidenceError(err instanceof Error ? err.message : "Failed to load run evidence");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -82,11 +111,17 @@ export function EvidenceLibraryPage({
 
   const handleInspectJson = async (item: EvidenceItem) => {
     if (!effectiveRunId) return;
+    setJsonError(null);
     try {
       const payload = await api.fetchEvidenceJson(effectiveRunId, item.evidence_id);
       setInspectedJson({ item, payload });
-    } catch {
+    } catch (err) {
       setInspectedJson(null);
+      setJsonError(
+        err instanceof Error
+          ? `Failed to inspect ${item.filename}: ${err.message}`
+          : `Failed to inspect ${item.filename}`
+      );
     }
   };
 
@@ -108,8 +143,11 @@ export function EvidenceLibraryPage({
               className="rounded border border-slate-700 bg-[#090b10] px-2 py-1.5 text-xs text-slate-200"
             >
               <option value="all">All Workflows</option>
-              <option value="ordering_sandbox">ordering_sandbox</option>
-              <option value="reservation_sandbox">reservation_sandbox</option>
+              {workflowOptions.map((wfId) => (
+                <option key={wfId} value={wfId}>
+                  {wfId}
+                </option>
+              ))}
             </select>
             <select
               aria-label="Filter by experiment"
@@ -118,12 +156,11 @@ export function EvidenceLibraryPage({
               className="rounded border border-slate-700 bg-[#090b10] px-2 py-1.5 text-xs text-slate-200"
             >
               <option value="all">All Experiments</option>
-              <option value="post_commit_response_loss">post_commit_response_loss</option>
-              <option value="baseline_normal">baseline_normal</option>
-              <option value="pre_request_interruption">pre_request_interruption</option>
-              <option value="delayed_response">delayed_response</option>
-              <option value="repeated_submission">repeated_submission</option>
-              <option value="refresh_during_operation">refresh_during_operation</option>
+              {experimentOptions.map((exp) => (
+                <option key={exp} value={exp}>
+                  {exp}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -202,6 +239,26 @@ export function EvidenceLibraryPage({
               </div>
             </Card>
 
+            {evidenceError && (
+              <div
+                role="alert"
+                className="rounded border border-red-500/40 bg-red-950/35 p-3 text-xs text-red-200"
+                data-testid="evidence-load-error"
+              >
+                {evidenceError}
+              </div>
+            )}
+
+            {jsonError && (
+              <div
+                role="alert"
+                className="rounded border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200"
+                data-testid="evidence-json-error"
+              >
+                {jsonError}
+              </div>
+            )}
+
             {loading ? (
               <LoadingState label="Loading run evidence and execution events..." />
             ) : kindFilter === "execution_events" ? (
@@ -239,20 +296,32 @@ export function EvidenceLibraryPage({
                       key={item.evidence_id}
                       className="overflow-hidden rounded-lg border border-slate-800 bg-[#0f131c]"
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setZoomScale(1);
-                          setLightboxShot(item);
-                        }}
-                        className="block w-full text-left"
-                      >
-                        <img
-                          src={evidenceFileUrl(effectiveRunObj.run_id, item.evidence_id)}
-                          alt={item.label}
-                          className="w-full border-b border-slate-800 object-cover hover:opacity-90"
-                        />
-                      </button>
+                      {brokenImages[item.evidence_id] ? (
+                        <div
+                          className="flex h-36 items-center justify-center border-b border-slate-800 bg-[#090b10] p-4 text-center text-xs text-amber-300"
+                          data-testid="missing-screenshot-fallback"
+                        >
+                          Screenshot artifact missing or failed to load ({item.filename})
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setZoomScale(1);
+                            setLightboxShot(item);
+                          }}
+                          className="block w-full text-left"
+                        >
+                          <img
+                            src={evidenceFileUrl(effectiveRunObj.run_id, item.evidence_id)}
+                            alt={item.label}
+                            onError={() =>
+                              setBrokenImages((prev) => ({ ...prev, [item.evidence_id]: true }))
+                            }
+                            className="w-full border-b border-slate-800 object-cover hover:opacity-90"
+                          />
+                        </button>
+                      )}
                       <div className="p-3 text-xs">
                         <div className="font-medium text-slate-200">{item.label}</div>
                         <div className="mt-1 flex justify-between font-mono text-[11px] text-slate-500">

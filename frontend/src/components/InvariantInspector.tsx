@@ -8,6 +8,8 @@ interface InvariantInspectorProps {
   events: WorkflowEvent[];
   evidence: EvidenceItem[];
   oracleRecords?: Record<string, unknown>[];
+  oracleArtifactStatus?: "ok" | "missing" | "error";
+  oracleError?: string | null;
 }
 
 export function InvariantInspector({
@@ -16,6 +18,8 @@ export function InvariantInspector({
   events,
   evidence,
   oracleRecords = [],
+  oracleArtifactStatus = "ok",
+  oracleError = null,
 }: InvariantInspectorProps) {
   const verification = run.verification;
   const spec = workflow?.business_invariants.find(
@@ -34,11 +38,29 @@ export function InvariantInspector({
       ? uiTerminalEvent.data.headline
       : null;
 
-  const displayStatus = verification ? verification.status.toUpperCase() : "NOT EVALUATED";
+  const isEvaluated =
+    verification !== null &&
+    verification.status !== "not_executed" &&
+    run.lifecycle_status !== "queued" &&
+    run.lifecycle_status !== "running";
+
+  const displayStatus =
+    verification && verification.status !== "not_executed"
+      ? verification.status.toUpperCase()
+      : "NOT EVALUATED";
   const badgeStatus = verification ? verification.status : "not_executed";
 
   const showUiVsInvariantDivergence =
     uiStatusText === "success" && verification?.status === "failed";
+  const isBlockedOrInfraError =
+    run.lifecycle_status === "blocked" ||
+    run.lifecycle_status === "error" ||
+    verification?.status === "blocked" ||
+    Boolean(run.runtime_error);
+  const hasMissingOracleArtifact =
+    isEvaluated &&
+    !isBlockedOrInfraError &&
+    (oracleArtifactStatus === "missing" || oracleArtifactStatus === "error");
 
   return (
     <div
@@ -56,6 +78,39 @@ export function InvariantInspector({
         </div>
         <StatusBadge status={badgeStatus} label={displayStatus} />
       </div>
+
+      {/* Infrastructure Failure vs Application Defect Guard */}
+      {isBlockedOrInfraError && (
+        <div
+          className="rounded-md border border-slate-600 bg-slate-900/70 p-3 text-xs text-slate-200"
+          data-testid="infra-blocked-banner"
+        >
+          <div className="font-mono text-[11px] font-bold uppercase text-amber-300">
+            INFRASTRUCTURE / EXECUTION BLOCKED — NOT AN APPLICATION INVARIANT VERDICT
+          </div>
+          <p className="mt-1 text-slate-300">
+            {run.runtime_error ??
+              verification?.details ??
+              "Run failed or blocked before independent verification could complete."}
+          </p>
+        </div>
+      )}
+
+      {/* Missing / Unreadable Raw Oracle Snapshot Guard */}
+      {hasMissingOracleArtifact && (
+        <div
+          className="rounded-md border border-amber-500/45 bg-amber-950/20 p-3 text-xs text-amber-200"
+          data-testid="missing-oracle-evidence-warning"
+        >
+          <div className="font-mono text-[11px] font-bold uppercase">
+            MISSING / UNREADABLE ORACLE SNAPSHOT ARTIFACT
+          </div>
+          <p className="mt-1">
+            {oracleError ??
+              "Verification metadata exists on the run, but raw oracle_final.json evidence is missing or could not be fetched for independent record inspection."}
+          </p>
+        </div>
+      )}
 
       {/* Browser Execution vs Business Correctness Divergence Banner */}
       {showUiVsInvariantDivergence && (
@@ -82,7 +137,9 @@ export function InvariantInspector({
           <div className="text-[10px] uppercase text-slate-500">Human-Readable Invariant</div>
           <div className="mt-1 text-slate-200">
             {spec?.description ??
-              `One logical operation must create between ${verification?.expected_min_count ?? 1} and ${verification?.expected_max_count ?? 1} record(s).`}
+              (verification
+                ? `One logical operation must create between ${verification.expected_min_count} and ${verification.expected_max_count} record(s).`
+                : "No invariant metadata available for this workflow.")}
           </div>
           <div className="mt-1.5 font-mono text-[11px] text-sky-300">
             ID: {verification?.invariant ?? spec?.invariant_id ?? "unavailable"}
@@ -94,8 +151,9 @@ export function InvariantInspector({
           <div className="mt-1 font-mono text-slate-200">
             Expected:{" "}
             <span className="text-slate-100">
-              {verification?.expected_min_count ?? spec?.expected_min_count ?? 1}..
-              {verification?.expected_max_count ?? spec?.expected_max_count ?? 1}
+              {verification || spec
+                ? `${verification?.expected_min_count ?? spec?.expected_min_count}..${verification?.expected_max_count ?? spec?.expected_max_count}`
+                : "—"}
             </span>{" "}
             | Observed:{" "}
             <span
@@ -107,11 +165,14 @@ export function InvariantInspector({
                     : "text-amber-300"
               }`}
             >
-              {verification ? verification.actual_count : "—"}
+              {isEvaluated ? verification.actual_count : "NOT EVALUATED"}
             </span>
           </div>
           <div className="mt-1.5 font-mono text-[11px] text-slate-400">
-            Source: Independent Read-Only SQLite Oracle
+            Source:{" "}
+            {isBlockedOrInfraError || !isEvaluated
+              ? "Not Evaluated (verification incomplete or blocked)"
+              : "Independent Read-Only Database Oracle"}
           </div>
         </div>
 
@@ -131,9 +192,15 @@ export function InvariantInspector({
           <div className="text-[10px] uppercase text-slate-500">
             Relevant Database Records ({oracleRecords.length})
           </div>
-          {oracleRecords.length === 0 ? (
+          {oracleArtifactStatus !== "ok" ? (
+            <div className="mt-1 font-mono text-[11px] text-amber-300">
+              Raw oracle records {oracleArtifactStatus === "missing" ? "missing" : "failed to load"}
+            </div>
+          ) : oracleRecords.length === 0 ? (
             <div className="mt-1 font-mono text-[11px] text-slate-500">
-              {verification ? `${verification.actual_count} committed record(s)` : "No records evaluated"}
+              {isEvaluated
+                ? `${verification.actual_count} committed record(s) reported`
+                : "No records evaluated"}
             </div>
           ) : (
             <div className="mt-1 space-y-0.5 font-mono text-[11px] text-slate-200">

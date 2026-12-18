@@ -103,8 +103,9 @@ export function InvestigationsPage({
               </span>
             ) : (
               <span>
-                Running with <strong className="text-amber-300">rule_based deterministic planner</strong>{" "}
-                (no LLM active — <span className="font-mono">GEMINI_API_KEY</span> is not set).
+                Running with <strong className="text-amber-300">rule_based deterministic planner</strong>.{" "}
+                Live Gemini verification is <strong className="text-amber-200">blocked</strong> (
+                <span className="font-mono">GEMINI_API_KEY</span> is not configured).
               </span>
             )}
           </div>
@@ -302,8 +303,20 @@ export function InvestigationsPage({
                   planner={activeSession.planner_mode} · workflow={activeSession.workflow_id}
                 </div>
               </div>
-              <div className="font-mono text-[10px] text-slate-400">
-                Available tools: {tools.map((t) => t.name).join(", ") || "loading..."}
+              <div className="text-right font-mono text-[10px] text-slate-400">
+                <div>
+                  Experiment options:{" "}
+                  {tools
+                    .filter((t) => t.is_experiment)
+                    .map((t) => t.name)
+                    .join(", ") || "loading..."}
+                </div>
+                <div className="text-slate-500">
+                  Stopping state: {activeSession.status} ({activeSession.steps.length} iterations,{" "}
+                  {activeSession.experiments_executed ??
+                    activeSession.steps.filter((s) => s.tool_name && s.tool_name !== "inspect_workflow" && s.tool_name !== "generate_report" && s.tool_name !== "collect_evidence").length}{" "}
+                  experiments executed)
+                </div>
               </div>
             </div>
 
@@ -313,6 +326,19 @@ export function InvestigationsPage({
                 {activeSession.provider_fallback_reason}
               </div>
             )}
+
+            <div className="rounded border border-slate-800 bg-[#090b10] px-3 py-2 text-[11px] text-slate-300">
+              <span className="font-mono uppercase text-[10px] text-slate-500">
+                Backend AI Contract:{" "}
+              </span>
+              planner_mode=<span className="font-mono text-slate-100">{activeSession.planner_mode}</span> ·
+              ai_enabled=<span className="font-mono text-slate-100">{String(activeSession.ai_enabled)}</span>{" "}
+              {!activeSession.ai_enabled && (
+                <span className="ml-1 text-amber-300">
+                  (Live Gemini reasoning blocked/unverified without API credentials; using deterministic planner.)
+                </span>
+              )}
+            </div>
 
             {/* Sequential Investigation Decision Graph (PLAN -> EXECUTE -> OBSERVE -> VERIFY -> ADAPT) */}
             {activeSession.steps.length > 0 && (
@@ -412,7 +438,20 @@ export function InvestigationsPage({
                       )}
                     </div>
 
-                    <p className="text-slate-300">{step.rationale}</p>
+                    <p className="text-slate-300">
+                      {step.plan_step && (
+                        <span className="font-mono text-[11px] text-sky-300">
+                          [{step.plan_step}]{" "}
+                        </span>
+                      )}
+                      {step.rationale}
+                    </p>
+
+                    {step.tool_args && Object.keys(step.tool_args).length > 0 && (
+                      <div className="font-mono text-[10px] text-slate-400">
+                        ARGS: {JSON.stringify(step.tool_args)}
+                      </div>
+                    )}
 
                     {step.observation && (
                       <div className="rounded border border-slate-800/80 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-300">

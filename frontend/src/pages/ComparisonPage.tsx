@@ -27,6 +27,8 @@ interface SideEvidence {
   events: WorkflowEvent[];
   evidence: EvidenceItem[];
   oracleRecords: Record<string, unknown>[];
+  oracleLoadError: string | null;
+  oracleMissing: boolean;
   screenshots: EvidenceItem[];
 }
 
@@ -36,21 +38,48 @@ async function loadSideEvidence(run: RunRecord): Promise<SideEvidence> {
     api.getRunEvents(run.run_id),
   ]);
   const screenshots = evList.filter((e) => e.kind === "screenshot");
-  const finalOracle = evList.find((e) => e.filename === "oracle_final.json");
+  const finalOracle =
+    evList.find((e) => e.filename === "oracle_final.json") ??
+    [...evList].reverse().find((e) => e.kind === "oracle_snapshot");
   let oracleRecords: Record<string, unknown>[] = [];
+  let oracleLoadError: string | null = null;
+  let oracleMissing = false;
   if (finalOracle) {
     try {
-      const payload = (await api.fetchEvidenceJson(run.run_id, finalOracle.evidence_id)) as {
-        orders?: Record<string, unknown>[];
-        reservations?: Record<string, unknown>[];
-        records?: Record<string, unknown>[];
-      };
-      oracleRecords = payload.orders ?? payload.reservations ?? payload.records ?? [];
-    } catch {
+      const payload = (await api.fetchEvidenceJson(run.run_id, finalOracle.evidence_id)) as Record<
+        string,
+        unknown
+      >;
+      const listVal =
+        payload.orders ??
+        payload.reservations ??
+        payload.records ??
+        Object.values(payload).find((v) => Array.isArray(v));
+      oracleRecords = Array.isArray(listVal)
+        ? (listVal.filter((r) => typeof r === "object" && r !== null) as Record<
+            string,
+            unknown
+          >[])
+        : [];
+    } catch (err) {
       oracleRecords = [];
+      oracleLoadError =
+        err instanceof Error
+          ? `Failed to fetch oracle snapshot: ${err.message}`
+          : "Failed to fetch oracle snapshot";
     }
+  } else {
+    oracleMissing = Boolean(run.verification && run.verification.status !== "not_executed");
   }
-  return { run, events: evts, evidence: evList, oracleRecords, screenshots };
+  return {
+    run,
+    events: evts,
+    evidence: evList,
+    oracleRecords,
+    oracleLoadError,
+    oracleMissing,
+    screenshots,
+  };
 }
 
 export function ComparisonPage({
@@ -271,11 +300,20 @@ export function ComparisonPage({
                 }}
                 className="rounded border border-slate-700 bg-[#090b10] px-2.5 py-1.5 text-xs text-slate-100"
               >
-                <option value="post_commit_response_loss">post_commit_response_loss</option>
-                <option value="repeated_submission">repeated_submission</option>
-                <option value="refresh_during_operation">refresh_during_operation</option>
-                <option value="pre_request_interruption">pre_request_interruption</option>
-                <option value="baseline_normal">baseline_normal</option>
+                {(
+                  workflows.find((w) => w.workflow_id === workflowId)?.supported_faults ?? [
+                    "post_commit_response_loss",
+                    "delayed_response",
+                    "repeated_submission",
+                    "refresh_during_operation",
+                    "pre_request_interruption",
+                    "baseline_normal",
+                  ]
+                ).map((exp) => (
+                  <option key={exp} value={exp}>
+                    {exp}
+                  </option>
+                ))}
               </select>
             </div>
             <Button
@@ -413,17 +451,21 @@ export function ComparisonPage({
                     <div className="text-[11px] text-slate-400">
                       Expected Record Count:{" "}
                       <span className="font-mono text-slate-100">
-                        {col.side.run.verification?.expected_max_count ?? 1}
+                        {col.side.run.verification?.expected_max_count ?? "—"}
                       </span>{" "}
                       | Actual Record Count:{" "}
                       <span
                         className={`font-mono font-bold ${
                           col.side.run.verification?.status === "failed"
                             ? "text-red-400"
-                            : "text-emerald-400"
+                            : col.side.run.verification?.status === "passed"
+                              ? "text-emerald-400"
+                              : "text-amber-300"
                         }`}
                       >
-                        {col.side.run.verification?.actual_count ?? 0}
+                        {col.side.run.verification
+                          ? col.side.run.verification.actual_count
+                          : "NOT EVALUATED"}
                       </span>
                     </div>
                     <div className="mt-1 font-mono text-[11px] text-slate-500">
@@ -432,6 +474,13 @@ export function ComparisonPage({
                   </div>
                   <StatusBadge status={col.side.run.verification?.status} />
                 </div>
+
+                {(col.side.oracleLoadError || col.side.oracleMissing) && (
+                  <div className="rounded border border-amber-500/40 bg-amber-950/25 p-2.5 text-[11px] text-amber-200">
+                    {col.side.oracleLoadError ??
+                      "Raw oracle_final.json artifact missing — persisted rows cannot be inspected."}
+                  </div>
+                )}
 
                 <div>
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -446,7 +495,12 @@ export function ComparisonPage({
                         <div>
                           #{idx + 1}:{" "}
                           <span className="text-slate-100">
-                            {String(rec.order_id ?? rec.reservation_id ?? rec.id ?? "record")}
+                            {String(
+                              rec.order_id ??
+                                rec.reservation_id ??
+                                rec.id ??
+                                JSON.stringify(rec).slice(0, 64)
+                            )}
                           </span>
                         </div>
                         <div className="text-slate-500">

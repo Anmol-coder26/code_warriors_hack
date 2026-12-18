@@ -17,7 +17,7 @@ interface CoverageMatrixProps {
   onStartExperiment: (workflowId: string, experiment: ExperimentName, mode: SandboxMode) => void;
 }
 
-type CellState = "untested" | "passed" | "failed" | "inconclusive" | "mixed";
+type CellState = "untested" | "passed" | "failed" | "inconclusive" | "blocked" | "mixed";
 
 interface CellSummary {
   state: CellState;
@@ -26,6 +26,7 @@ interface CellSummary {
   passedCount: number;
   failedCount: number;
   inconclusiveCount: number;
+  blockedCount: number;
 }
 
 function summarizeCell(matchingRuns: RunRecord[]): CellSummary {
@@ -37,6 +38,7 @@ function summarizeCell(matchingRuns: RunRecord[]): CellSummary {
       passedCount: 0,
       failedCount: 0,
       inconclusiveCount: 0,
+      blockedCount: 0,
     };
   }
   const sorted = [...matchingRuns].sort((a, b) =>
@@ -46,23 +48,36 @@ function summarizeCell(matchingRuns: RunRecord[]): CellSummary {
   let passedCount = 0;
   let failedCount = 0;
   let inconclusiveCount = 0;
+  let blockedCount = 0;
 
   for (const r of sorted) {
     const st = r.verification?.status ?? r.lifecycle_status;
     if (st === "passed") passedCount += 1;
     else if (st === "failed") failedCount += 1;
+    else if (st === "blocked" || st === "error") blockedCount += 1;
     else inconclusiveCount += 1;
   }
 
   let state: CellState = "inconclusive";
+  const latestVer = latestRun.verification?.status;
   if (passedCount > 0 && failedCount > 0) {
     state = "mixed";
-  } else if (latestRun.verification?.status === "passed") {
-    state = "passed";
-  } else if (latestRun.verification?.status === "failed") {
+  } else if (latestVer === "failed") {
     state = "failed";
-  } else if (latestRun.lifecycle_status === "completed") {
+  } else if (failedCount > 0) {
+    // Historical failure exists alongside inconclusive/blocked attempts
+    state = "mixed";
+  } else if (latestVer === "passed") {
     state = "passed";
+  } else if (
+    latestVer === "blocked" ||
+    latestRun.lifecycle_status === "blocked" ||
+    latestRun.lifecycle_status === "error"
+  ) {
+    state = "blocked";
+  } else {
+    // Missing/null verification or 'not_executed' or 'inconclusive' MUST NEVER promote to 'passed'
+    state = "inconclusive";
   }
 
   return {
@@ -72,6 +87,7 @@ function summarizeCell(matchingRuns: RunRecord[]): CellSummary {
     passedCount,
     failedCount,
     inconclusiveCount,
+    blockedCount,
   };
 }
 
@@ -80,6 +96,7 @@ const CELL_STYLES: Record<CellState, string> = {
   passed: "border-emerald-500/35 bg-emerald-950/20 text-emerald-200 hover:border-emerald-400/60",
   failed: "border-red-500/35 bg-red-950/20 text-red-200 hover:border-red-400/60",
   inconclusive: "border-amber-500/35 bg-amber-950/20 text-amber-200 hover:border-amber-400/60",
+  blocked: "border-slate-600 bg-slate-900/60 text-slate-300 hover:border-slate-500",
   mixed: "border-sky-500/35 bg-sky-950/20 text-sky-200 hover:border-sky-400/60",
 };
 
@@ -88,6 +105,7 @@ const CELL_LABELS: Record<CellState, string> = {
   passed: "Last Passed",
   failed: "Last Failed",
   inconclusive: "Inconclusive",
+  blocked: "Blocked / Error",
   mixed: "Mixed Outcomes",
 };
 

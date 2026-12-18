@@ -61,12 +61,16 @@ export function ExperimentsPage({
   const [slotName, setSlotName] = useState("GPU Cluster Node 1");
   const [seats, setSeats] = useState(2);
   const [requesterName, setRequesterName] = useState("FAULTLINE QA");
+  const [dynamicInputs, setDynamicInputs] = useState<Record<string, string | number>>({});
 
   const [activeRun, setActiveRun] = useState<RunRecord | null>(null);
   const [events, setEvents] = useState<WorkflowEvent[]>([]);
   const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
   const [oracleRecords, setOracleRecords] = useState<Record<string, unknown>[]>([]);
+  const [oracleArtifactStatus, setOracleArtifactStatus] = useState<"ok" | "missing" | "error">("ok");
+  const [oracleError, setOracleError] = useState<string | null>(null);
   const [streamMode, setStreamMode] = useState<"idle" | "sse" | "polling">("idle");
+  const loadSeqRef = useRef(0);
 
   const [repeatCount, setRepeatCount] = useState(3);
   const [compareProtected, setCompareProtected] = useState(true);
@@ -88,15 +92,38 @@ export function ExperimentsPage({
 
   const activeWorkflow = workflows.find((w) => w.workflow_id === workflowId);
   const supportedFaults = activeWorkflow?.supported_faults ?? experiments.map((e) => e.name);
+  const supportedModes =
+    activeWorkflow?.supported_modes && activeWorkflow.supported_modes.length > 0
+      ? activeWorkflow.supported_modes
+      : (["vulnerable", "protected"] as SandboxMode[]);
   const selectedExpMeta = experiments.find((e) => e.name === experiment);
 
+  useEffect(() => {
+    if (!activeWorkflow) return;
+    setDynamicInputs({ ...activeWorkflow.default_inputs });
+    if (
+      activeWorkflow.supported_modes.length > 0 &&
+      !activeWorkflow.supported_modes.includes(sandboxMode)
+    ) {
+      setSandboxMode(activeWorkflow.supported_modes[0]);
+    }
+    if (
+      activeWorkflow.supported_faults.length > 0 &&
+      !activeWorkflow.supported_faults.includes(experiment)
+    ) {
+      setExperiment(activeWorkflow.supported_faults[0]);
+    }
+  }, [activeWorkflow, sandboxMode, experiment]);
+
   const loadRunSnapshot = async (runId: string) => {
+    const seq = ++loadSeqRef.current;
     try {
       const [runObj, evts, evs] = await Promise.all([
         api.getRun(runId),
         api.getRunEvents(runId),
         api.getRunEvidence(runId),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setActiveRun(runObj);
       setEvents(evts);
       setEvidence(evs);
@@ -111,22 +138,47 @@ export function ExperimentsPage({
             orders?: unknown[];
             reservations?: unknown[];
           };
-          const recs = raw.records ?? raw.orders ?? raw.reservations ?? [];
+          if (seq !== loadSeqRef.current) return;
+          const recs = raw.records ?? raw.orders ?? raw.reservations;
+          const fallbackList =
+            recs ??
+            (Object.values(raw).find((v) => Array.isArray(v)) as unknown[] | undefined) ??
+            [];
           setOracleRecords(
-            Array.isArray(recs)
-              ? (recs.filter((r) => typeof r === "object" && r !== null) as Record<
+            Array.isArray(fallbackList)
+              ? (fallbackList.filter((r) => typeof r === "object" && r !== null) as Record<
                   string,
                   unknown
                 >[])
               : []
           );
-        } catch {
+          setOracleArtifactStatus("ok");
+          setOracleError(null);
+        } catch (err) {
+          if (seq !== loadSeqRef.current) return;
           setOracleRecords([]);
+          setOracleArtifactStatus("error");
+          setOracleError(
+            err instanceof Error
+              ? `Failed to fetch/parse ${finalOracle.filename}: ${err.message}`
+              : "Failed to parse raw oracle snapshot"
+          );
         }
       } else {
         setOracleRecords([]);
+        const expectsOracle =
+          runObj.verification !== null &&
+          runObj.verification.status !== "not_executed" &&
+          runObj.verification.status !== "blocked";
+        setOracleArtifactStatus(expectsOracle ? "missing" : "ok");
+        setOracleError(
+          expectsOracle
+            ? "Run has verification metadata, but oracle_final.json was not registered."
+            : null
+        );
       }
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : "Failed to load run details");
     }
   };
@@ -193,7 +245,9 @@ export function ExperimentsPage({
       const inputs: Record<string, string | number> =
         workflowId === "reservation_sandbox"
           ? { slot_name: slotName, seats, requester_name: requesterName }
-          : { item_name: itemName, quantity, customer_note: customerNote };
+          : workflowId === "ordering_sandbox"
+            ? { item_name: itemName, quantity, customer_note: customerNote }
+            : { ...dynamicInputs };
 
       const created = await api.createRun({
         workflow_id: workflowId,
@@ -292,7 +346,7 @@ export function ExperimentsPage({
           <div>
             <span className="mb-1 block text-xs text-slate-400">Sandbox Mode</span>
             <div className="grid grid-cols-2 gap-2">
-              {(["vulnerable", "protected"] as const).map((m) => (
+              {supportedModes.map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -370,7 +424,7 @@ export function ExperimentsPage({
                 />
               </div>
             </div>
-          ) : (
+          ) : workflowId === "ordering_sandbox" ? (
             <div className="space-y-2.5 rounded-md border border-slate-800 bg-[#090b10] p-3">
               <div className="font-mono text-[10px] uppercase text-slate-500">Order Inputs</div>
               <div className="grid grid-cols-2 gap-2">
@@ -402,6 +456,46 @@ export function ExperimentsPage({
                 onChange={(e) => setCustomerNote(e.target.value)}
                 className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
               />
+            </div>
+          ) : (
+            <div
+              className="space-y-2.5 rounded-md border border-slate-800 bg-[#090b10] p-3"
+              data-testid="dynamic-workflow-inputs"
+            >
+              <div className="font-mono text-[10px] uppercase text-slate-500">
+                Declarative Workflow Inputs ({workflowId})
+              </div>
+              {Object.keys(dynamicInputs).length === 0 ? (
+                <p className="text-[11px] text-slate-500">
+                  No custom default_inputs declared; workflow will run with contract defaults.
+                </p>
+              ) : (
+                Object.entries(dynamicInputs).map(([key, val]) => (
+                  <div key={key}>
+                    <label
+                      htmlFor={`dyn-input-${key}`}
+                      className="mb-1 block font-mono text-[10px] text-slate-400"
+                    >
+                      {key}
+                    </label>
+                    <input
+                      id={`dyn-input-${key}`}
+                      type={typeof val === "number" ? "number" : "text"}
+                      value={val}
+                      onChange={(e) =>
+                        setDynamicInputs((prev) => ({
+                          ...prev,
+                          [key]:
+                            typeof val === "number"
+                              ? Number(e.target.value) || 0
+                              : e.target.value,
+                        }))
+                      }
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                    />
+                  </div>
+                ))
+              )}
             </div>
           )}
 
@@ -831,6 +925,8 @@ export function ExperimentsPage({
             events={events}
             evidence={evidence}
             oracleRecords={oracleRecords}
+            oracleArtifactStatus={oracleArtifactStatus}
+            oracleError={oracleError}
           />
         </div>
       )}
