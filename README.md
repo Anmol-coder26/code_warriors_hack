@@ -109,12 +109,19 @@ npx tsc --noEmit # TypeScript verification
 npm run build    # Production bundle output to frontend/dist/
 ```
 
-To execute the live Playwright full-stack UI check (with Sandbox on `:8001`, Backend on `:8000`, and Vite on `:5173` running):
+To execute the live Playwright full-stack UI regression suite (Scenarios A–T, with Sandbox on `:8001`, Backend on `:8000`, and Vite on `:5173` running):
 ```powershell
 .\.venv\Scripts\python.exe frontend/verify_ui_e2e.py full
+.\.venv\Scripts\python.exe frontend/verify_ui_e2e.py reconnect
 ```
 
-Frontend workspaces included: **Overview** (outcome & workflow charts + quick actions), **3-Min Demo Guide** (guided live hackathon presentation flow), **Workflows**, **Experiments** (3-column configurator, SSE/polling monitor, verification, repeatability), **Compare Modes** (Vulnerable vs Protected side-by-side DB & screenshot comparison + JSON export), **Investigations** (bounded agent trace), **Run History**, **Evidence Library** (zoomable lightbox & syntax-highlighted JSON), **Reports** (JSON/Markdown viewer & export), and **Settings** (dark/light theme & local defaults).
+Frontend workspaces included: **Overview** (outcome & workflow charts + live persisted `CoverageMatrix`), **3-Min Demo Guide** (7-segment timed presentation stepper + `localStorage` Recorded Real-Run Recovery fallback), **Workflows**, **Experiments** (3-column configurator, SSE/polling monitor, Repeat reproducibility, plus full-width `FaultCausalityGraph` and `InvariantInspector`), **Compare Modes** (Vulnerable vs Protected parity verification banner, scope disclaimer, side-by-side DB records & compact causal graphs), **Investigations** (bounded agent decision graph with explicit `RULE-BASED PLANNER` / `LIVE GEMINI AGENT` / `FALLBACK MODE` badges), **Run History**, **Evidence Library** (zoomable lightbox & sanitized JSON), **Reports** (groupable findings separating `VERIFIED FACT`, `EVIDENCE-SUPPORTED INTERPRETATION`, `UNVERIFIED HYPOTHESIS`, and `SUGGESTED REMEDIATION` + JSON/Markdown downloads), and **Settings**.
+
+Judging & demo documentation:
+- [docs/FAULTLINE_DEMO_SCRIPT.md](docs/FAULTLINE_DEMO_SCRIPT.md)
+- [docs/FAULTLINE_JUDGE_QUESTIONS.md](docs/FAULTLINE_JUDGE_QUESTIONS.md)
+- [docs/FAULTLINE_FRONTEND_ARCHITECTURE.md](docs/FAULTLINE_FRONTEND_ARCHITECTURE.md)
+- [docs/FAULTLINE_DEMO_RECOVERY.md](docs/FAULTLINE_DEMO_RECOVERY.md)
 
 ## Enabling Gemini AI Mode (Optional)
 

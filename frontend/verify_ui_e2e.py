@@ -71,9 +71,9 @@ async def run_scenarios_a_to_n_and_r_to_t() -> dict:
         # Scenario G: Causal visualization populated from actual events & inspectable node
         causal = page.locator('[data-testid="fault-causality-graph"]')
         await causal.wait_for(timeout=5000)
-        await causal.locator('[data-testid="causal-node-response_fault"]').click()
+        await causal.locator('[data-testid="causal-node-fault_injection"]').click()
         inspector_text = await causal.locator('[data-testid="causal-node-inspector"]').inner_text()
-        assert "VERIFIED" in inspector_text or "response" in inspector_text.lower()
+        assert "VERIFIED" in inspector_text or "abort" in inspector_text.lower() or "fault" in inspector_text.lower()
         await page.wait_for_load_state("networkidle")
         await page.screenshot(path=str(SCREENSHOT_DIR / "01_experiments_vulnerable_s4.png"))
         results["G_causal_visualization_verified"] = True
@@ -218,7 +218,7 @@ async def run_disconnect_recovery_and_reconnect_test() -> dict:
 
         # Prime recorded real-run cache in Demo Guide while connected
         await page.locator("aside").get_by_role("button", name="3-Min Demo Guide", exact=True).click()
-        await page.get_by_text("ACTUAL COMMITTED", exact=False).wait_for(timeout=10000)
+        await page.get_by_text("Expected Max: 1 | Actual Committed:", exact=False).first.wait_for(timeout=10000)
 
         # Wait for backend to be stopped externally
         for _ in range(40):
@@ -250,7 +250,7 @@ async def run_disconnect_recovery_and_reconnect_test() -> dict:
                 await asyncio.sleep(0.25)
 
         # Scenario P: Retry Connection -> verify reconnection
-        await page.get_by_role("button", name="Retry Connection").click()
+        await page.get_by_role("alert").get_by_role("button", name="Retry Connection").click()
         await page.get_by_text("API Connected").wait_for(timeout=10000)
         await page.get_by_text("Reconnected to FAULTLINE backend API").wait_for(timeout=5000)
         await browser.close()

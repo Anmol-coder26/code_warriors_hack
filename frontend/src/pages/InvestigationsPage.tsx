@@ -322,9 +322,7 @@ export function InvestigationsPage({
               >
                 <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-slate-400">
                   <span>Sequential Investigation Decision Graph</span>
-                  <span>
-                    {activeSession.experiments_executed ?? activeSession.steps.length} experiment steps
-                  </span>
+                  <span>{activeSession.steps.length} investigation steps</span>
                 </div>
                 <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
                   {activeSession.steps.map((step, idx) => {

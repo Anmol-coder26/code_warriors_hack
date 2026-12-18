@@ -1,16 +1,24 @@
-import { useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import {
+  useMemo,
+  useState,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
 import { IconClose, IconDownload } from "../Icons";
 import { useToast } from "./Toast";
 
 export function Card({
   children,
   className = "",
-}: {
+  ...rest
+}: HTMLAttributes<HTMLElement> & {
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section
+      {...rest}
       className={`rounded-lg border border-slate-800/90 bg-[#0f131c] p-5 ${className}`}
     >
       {children}
