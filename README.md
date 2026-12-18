@@ -3,28 +3,33 @@
 **CodeWarriors India 2026 — National Hackathon**  
 **Contributors:** Anmol & Harsh
 
-FAULTLINE investigates what happens when real-world failures interrupt an application workflow—such as post-commit response loss, pre-request network drops, delayed server responses, accidental double submissions, or page refreshes mid-transaction. It executes controlled faults in an isolated Chromium browser via Playwright, independently verifies resulting SQLite database state against explicit business invariants, and generates evidence-backed JSON & Markdown bug reports.
+FAULTLINE is a reusable, evidence-backed software resilience testing platform for authorized local applications. Developers define a declarative workflow contract (`workflows/*.json`) describing target URLs, allowlisted browser steps, primary mutation requests, and independent database verification invariants. FAULTLINE drives real isolated Chromium sessions via Playwright, injects controlled failures (such as post-commit response loss, pre-request drops, delayed responses, rapid double submissions, and mid-operation refreshes), independently verifies persisted application state, classifies failures deterministically, and checks reproducibility across repeated runs.
 
-> **Status:** Session 01 MVP implemented and verified locally. Not production-ready. All findings originate from real Playwright experiments executed against the local loopback sandbox.
+> **Scope & Honesty Disclosure:** Both `ordering_sandbox` and `reservation_sandbox` are controlled local test fixtures (not external commercial systems). All targets are strictly restricted to loopback (`127.0.0.1`, `localhost`, `::1`). Not production-ready.
 
 ---
 
 ## Architecture
 
-- **`sandbox/`**: Controlled dual-mode ordering target (`vulnerable` vs `protected`) backed by persistent SQLite (`sandbox/db.py`) and read-only oracle endpoints (`/api/oracle/...`).
-  - **Mode A (`vulnerable`):** No transaction idempotency. Retrying after a lost response commits a duplicate order.
-  - **Mode B (`protected`):** Atomic SQLite `UNIQUE(run_id, logical_operation_id)` constraint. Retrying or racing returns the original committed order (`idempotent_replay: true`).
-- **`backend/app/engine/`**: Isolated Playwright Chromium automation (`browser/runner.py`) with strict loopback guard, 6 reusable fault strategies (`faults/strategies.py`), independent oracle verifier (`verification/verifier.py`), and SQLite run persistence (`database/store.py`).
-- **`backend/app/agent/`**: Bounded investigation agent with 10 allowlisted Pydantic-validated tools (`registry.py`), `DeterministicExperimentPlanner` (default when `GEMINI_API_KEY` is unset), and `GeminiPlannerProvider` (used when `GEMINI_API_KEY` is configured).
-- **`backend/app/reporting/`**: Sanitized JSON & Markdown report generator separating independently verified facts from AI interpretations and advisory remediation.
-- **`frontend/`**: React + TypeScript + Vite + Tailwind CSS developer console for launching runs, inspecting chronological events, viewing real screenshots & oracle snapshots, and downloading reports.
+- **Declarative Workflows & Adapters:**
+  - `workflows/ordering_sandbox.json` & `workflows/reservation_sandbox.json` validated via Pydantic (`backend/app/workflows/schema.py`, `registry.py`).
+  - `WorkflowAdapter` & `DeclarativeWorkflowAdapter` (`backend/app/engine/adapters/`) separate target app mechanics from the generic `ExperimentRunner`, `FaultStrategy`, `StateVerifier`, and `EvidenceCollector`.
+- **Controlled Local Test Fixtures (`sandbox/`):**
+  - **Reference Ordering Sandbox (`/vulnerable`, `/protected`):** Persistent SQLite tables verifying `one_order_per_logical_operation`.
+  - **Limited-Capacity Reservation Fixture (`/reservations/vulnerable`, `/reservations/protected`):** Persistent SQLite capacity & reservation tables verifying `one_reservation_no_double_capacity_drain`.
+- **Reproducibility & Evidence-Based Classification (`backend/app/reporting/classifier.py`, `backend/app/engine/experiments/runner.py`):**
+  - `POST /api/runs/{run_id}/repeat` repeats an experiment `N` times with fresh run IDs, computes `Reproduced in X of N attempts`, and compares against `protected` mode.
+  - Deterministic failure classification (`duplicate_operation`, `incorrect_retry_handling`, `lost_confirmation`, `frontend_backend_state_mismatch`, `unexpected_server_error`, `invariant_violation`, `incomplete_evidence`) with documented severity criteria.
+- **Bounded Agent (`backend/app/agent/`):**
+  - `PLAN -> EXECUTE -> OBSERVE -> VERIFY -> ADAPT` loop restricted to 11 allowlisted Pydantic-validated tools.
+  - Runs in `execution_mode = "rule_based"` when `GEMINI_API_KEY` is unset, or `execution_mode = "llm_agent"` via hardened `GeminiPlannerProvider` when configured.
+- **Developer Frontend (`frontend/`):** React + TypeScript + Vite + Tailwind CSS console.
 
 ---
 
 ## Setup Instructions
 
 ### Windows (PowerShell)
-
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -38,7 +43,6 @@ cd ..
 ```
 
 ### macOS / Linux
-
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
@@ -53,55 +57,51 @@ cd ..
 
 ---
 
-## Running the Automated Test Suite
+## Developer CLI (`python -m backend.app.cli`)
+
+Start the local sandbox (`uvicorn sandbox.app:app --host 127.0.0.1 --port 8001`), then run FAULTLINE directly from the terminal:
 
 ```powershell
-# Windows PowerShell
 $env:PYTHONPATH = "."
-.\.venv\Scripts\pytest.exe backend/tests -v
-```
 
-```bash
-# macOS / Linux
-PYTHONPATH=. .venv/bin/pytest backend/tests -v
+# List validated declarative workflows and fault strategies
+.\.venv\Scripts\python.exe -m backend.app.cli workflows
+.\.venv\Scripts\python.exe -m backend.app.cli experiments
+
+# Execute signature experiment on either workflow
+.\.venv\Scripts\python.exe -m backend.app.cli run --workflow ordering_sandbox --mode vulnerable --experiment post_commit_response_loss
+.\.venv\Scripts\python.exe -m backend.app.cli run --workflow reservation_sandbox --mode vulnerable --experiment post_commit_response_loss
+
+# Repeat a run 3 times and compare against protected mode
+.\.venv\Scripts\python.exe -m backend.app.cli repeat --run-id <run_id> --count 3
+
+# Export verified bug report
+.\.venv\Scripts\python.exe -m backend.app.cli report --run-id <run_id> --format markdown
 ```
 
 ---
 
-## Reproducing the Signature `post_commit_response_loss` Outcome (CLI)
-
-Run the standalone reproduction script against both `vulnerable` and `protected` sandbox modes:
+## Automated Regression Tests
 
 ```powershell
 $env:PYTHONPATH = "."
-.\.venv\Scripts\python.exe scripts/reproduce_signature.py
+.\.venv\Scripts\pytest.exe backend/tests -v --tb=short
 ```
-
-Expected verified output:
-- **`vulnerable` mode:** `status = "failed"`, `actual_count = 2`, `expected_max_count = 1` (duplicate order bug reproduced).
-- **`protected` mode:** `status = "passed"`, `actual_count = 1`, `expected_max_count = 1` (idempotency invariant preserved).
 
 ---
 
-## Starting the Full Stack Locally
+## Starting the Full Local Stack
 
-**Windows (PowerShell):**
-```powershell
-.\scripts\start_local.ps1
-```
-**macOS / Linux:**
-```bash
-bash scripts/start_local.sh
-```
+**Windows (PowerShell):** `.\scripts\start_local.ps1`  
+**macOS / Linux:** `bash scripts/start_local.sh`
 
-Or in 3 separate terminals:
-1. Sandbox: `uvicorn sandbox.app:app --host 127.0.0.1 --port 8001`
-2. Backend API: `uvicorn backend.app.main:app --host 127.0.0.1 --port 8000` (Swagger UI: `http://127.0.0.1:8000/docs`)
-3. Frontend Console: `cd frontend && npm run dev` (`http://127.0.0.1:5173`)
+- Sandbox Fixtures: `http://127.0.0.1:8001` (`/vulnerable`, `/protected`, `/reservations/vulnerable`, `/reservations/protected`)
+- Backend API & Swagger: `http://127.0.0.1:8000/docs`
+- Developer Console: `http://127.0.0.1:5173`
 
 ## Enabling Gemini AI Mode (Optional)
 
-By default (with `GEMINI_API_KEY` unset), FAULTLINE runs in `deterministic_planner` mode and labels it honestly. To enable live Gemini structured-output tool planning:
-1. Set `GEMINI_API_KEY=<your-key>` in `backend/.env` (never commit `.env`).
-2. Optionally set `GEMINI_MODEL=gemini-2.5-flash`.
-3. Restart the backend; `GET /api/health` will report `"ai_mode": "gemini"` and `"ai_enabled": true`.
+When `GEMINI_API_KEY` is unset, `GET /api/health` reports `"execution_mode": "rule_based"`. To enable live Gemini structured-output decisions:
+1. Set `GEMINI_API_KEY=<your-key>` and `GEMINI_MODEL=gemini-2.5-flash` in `backend/.env` (never commit `.env`).
+2. Restart the backend; `GET /api/health` will report `"execution_mode": "llm_agent"`.
+3. Note: As of Session 02, live Gemini API calls remain unverified because no `GEMINI_API_KEY` was present in the development environment.

@@ -1,41 +1,45 @@
 # FAULTLINE Development Progress (`PROGRESS.md`)
 
-## Milestone Log
+## Session 01 Summary (Baseline)
+- `6af6d81` — Repository setup (`main` + `feat/faultline-engine`)
+- `2d89aca` — Dual-mode ordering sandbox, Playwright engine, 6 fault strategies, independent verifier, SQLite persistence, FastAPI API, reports, deterministic agent, and 19 passing tests
+- `8d0fa31` — React/TypeScript/Tailwind developer console, startup scripts, README
+- `4660529` — Session 01 handoff & progress log
 
-### Milestone 0: Environment Inspection & Initial Repository Setup
-- **Status:** Completed (`main` `6af6d81`, branch `feat/faultline-engine`)
-- **Environment Observed:**
-  - OS: Windows
-  - Python: 3.12.3 (`.venv` created)
-  - Node.js: v22.23.1, npm: 10.9.8
-  - `GEMINI_API_KEY`: Unset (`deterministic_planner` active; `GeminiPlannerProvider` implemented for opt-in activation, untested live without key)
+## Session 02 Milestones
 
-### Milestone 1: Dual-Mode SQLite Test Sandbox (`sandbox/`)
-- **Status:** Completed & Verified (`2d89aca`)
-- **Implemented:** Persistent SQLite tables (`orders_vulnerable`, `orders_protected`), atomic `UNIQUE(run_id, logical_operation_id)` protection in `protected` mode, self-contained ordering UI, and read-only `/api/oracle/...` endpoints.
+### Milestone S2-0: Baseline Audit
+- **Status:** Completed (`77350f1`)
+- Verified `19/19` Session 01 tests passing, live sandbox/backend execution, and direct SQLite order inspection (`docs/SESSION_02_BASELINE.md`).
+- Observed `GEMINI_API_KEY` unset in environment.
 
-### Milestone 2: Playwright Browser Engine, Fault Strategies & Independent Verifier (`backend/app/engine/`)
-- **Status:** Completed & Verified (`2d89aca`)
-- **Implemented:** Isolated Chromium context with loopback guard (`127.0.0.1`, `localhost`, `::1`), screenshot/console/sanitized-network capture, 6 fault strategies (`baseline_normal`, `post_commit_response_loss`, `pre_request_interruption`, `delayed_response`, `repeated_submission`, `refresh_during_operation`), and independent oracle verifier with `inconclusive` guard.
+### Milestone S2-1: Declarative Workflow Contract, Target Adapters & Second Workflow
+- **Status:** Completed & Verified (`c18cb60`)
+- Added Pydantic-validated `WorkflowConfig` & `WorkflowRegistry` (`workflows/ordering_sandbox.json`, `workflows/reservation_sandbox.json`) enforcing loopback origins and constrained browser step actions.
+- Implemented `WorkflowAdapter`, `DeclarativeWorkflowAdapter`, `FaultStrategy`, `StateVerifier`, `EvidenceCollector`, and `ExperimentRunner`.
+- Built second independent fixture: Limited-Capacity Reservation System (`sandbox/reservation_db.py`, `sandbox/reservation_ui.py`, mounted on `sandbox/app.py`).
 
-### Milestone 3: Run Persistence, FastAPI Contract, Bug Reports & Bounded Agent (`backend/app/`)
-- **Status:** Completed & Verified (`2d89aca`)
-- **Implemented:** `FaultlineStore` SQLite persistence, FastAPI endpoints + SSE stream (`docs/API_CONTRACT.md`), sanitized JSON & Markdown report generator, and bounded agent with 10 allowlisted tools (`DeterministicExperimentPlanner` + `GeminiPlannerProvider`).
+### Milestone S2-2: Adaptive Investigation Agent & Hardened Gemini Provider
+- **Status:** Completed & Verified (`39ad43e`)
+- Implemented `PLAN -> EXECUTE -> OBSERVE -> VERIFY -> ADAPT` loop with `execution_mode = "llm_agent" | "rule_based"`, `max_iterations`, `max_experiments`, `max_duration_seconds`, and `repeat_experiment` allowlisted tool.
+- Hardened `GeminiPlannerProvider` for missing credentials, timeouts, rate limits, unsupported models, invalid JSON/schemas, and honest fallback (`test_gemini_provider_error_handling_and_honest_fallback`).
 
-### Milestone 4: Automated Test Suite & Signature Reproduction
-- **Status:** Completed & Passing (`2d89aca`)
-- **Commands & Results:**
-  - `$env:PYTHONPATH = "."; .\.venv\Scripts\pytest.exe backend/tests -v --tb=short` -> `19 passed, 0 failed in 38.92s`
-  - `$env:PYTHONPATH = "."; .\.venv\Scripts\python.exe scripts/reproduce_signature.py`:
-    - `vulnerable` (`run-8ca3ec3dccc8`): `status=failed`, `actual_count=2`, `expected_max_count=1` (`ORD-736245A0EF`, `ORD-98EEFDD1B2`)
-    - `protected` (`run-1763fb1e63b8`): `status=passed`, `actual_count=1`, `expected_max_count=1` (`ORD-404465F86C`)
+### Milestone S2-3: Bug Classification, Reproducibility, CLI, API & UI Wiring
+- **Status:** Completed & Verified (`54103c2`)
+- Added deterministic `classify_run_outcome` (`backend/app/reporting/classifier.py`) with severity criteria (`high`/`medium`/`low`/`none`) and explicit `verified_finding` / `potential_explanation` / `suggested_remediation` separation.
+- Added `RunManager.repeat_run` + `POST /api/runs/{run_id}/repeat`, `GET /api/workflows`, concurrency semaphore (`max_concurrent_browsers=2`), CLI (`python -m backend.app.cli`), and workflow/repeat UI controls (`frontend/`).
 
-### Milestone 5: Developer React Frontend & Startup Scripts (`frontend/`, `scripts/`)
-- **Status:** Completed (`8d0fa31`)
-- **Commands & Results:**
-  - `cd frontend; npm install; npm run build` -> TypeScript (`tsc -b`) and Vite production bundle (`vite build`) exited with code `0` (`dist/assets/index-*.js`, `dist/assets/index-*.css`).
-  - Added `scripts/start_local.ps1` and `scripts/start_local.sh`, updated `README.md` and `docs/SESSION_01_HANDOFF.md`.
+### Milestone S2-4: Master Regression, Whole-Product & Live Stack Verification
+- **Status:** Completed & Passing (`d45c9a2`)
+- **Commands & Verified Outputs:**
+  - `cd frontend; npm run build` -> `0` errors (`dist/assets/index-BHo2-pNc.js`, `2.87s`)
+  - `$env:PYTHONPATH = "."; .\.venv\Scripts\pytest.exe backend/tests -v --tb=short` -> `25 passed, 0 failed in 60.47s`
+  - Whole-product live stack + backend restart verification:
+    - `run-e06806d4a68b` (`ordering_sandbox`, `vulnerable`, `post_commit_response_loss`): `status=failed`, `actual_count=2`, `severity=high`
+    - `POST /api/runs/run-e06806d4a68b/repeat` (`count=3`, `compare_protected=true`): `Reproduced in 3 of 3 attempts`, `protected_comparison`: `status=passed`, `actual_count=1`
+    - Restarted backend on `:8000`: `9` persisted runs retrieved via `GET /api/runs`
+    - CLI `python -m backend.app.cli run --workflow reservation_sandbox --mode vulnerable --experiment post_commit_response_loss`: `run-631488152a32`, `status=failed`, `actual_count=2`
+    - Live Vite frontend (`:5173`) -> Backend (`:8000`) -> Sandbox (`:8001`) Playwright browser check: `reservation_sandbox` failure + generated report rendered live with `0` page errors.
 
-### Current Blockers & Limitations
-- `GEMINI_API_KEY` is not set in this environment, so `GeminiPlannerProvider` has not been executed against the live Gemini API; the agent runs in `deterministic_planner` mode.
-- The built React frontend (`npm run build`) compiles cleanly, and its API contract is backed by passing FastAPI tests, though an interactive browser click-through of the Vite UI against running backend/sandbox servers was not separately automated in Session 01.
+### Current Blockers / Unverified Items
+- Live `GeminiPlannerProvider` execution against Google's Gemini API remains unverified because `GEMINI_API_KEY` is unset in this environment (error handling and honest fallback to `rule_based` were tested via unit tests).
