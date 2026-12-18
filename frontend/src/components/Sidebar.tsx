@@ -8,6 +8,7 @@ import {
   IconEvidence,
   IconHistory,
   IconPlay,
+  IconPresentation,
   IconReport,
   IconSettings,
   IconShield,
@@ -26,6 +27,7 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: PageId; label: string; icon: ReactNode }[] = [
   { id: "overview", label: "Overview", icon: <IconActivity className="h-4 w-4" /> },
+  { id: "demo", label: "3-Min Demo Guide", icon: <IconPresentation className="h-4 w-4" /> },
   { id: "workflows", label: "Workflows", icon: <IconWorkflow className="h-4 w-4" /> },
   { id: "experiments", label: "Experiments", icon: <IconPlay className="h-4 w-4" /> },
   { id: "compare", label: "Compare Modes", icon: <IconColumns className="h-4 w-4" /> },

@@ -3,12 +3,78 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --fl-bg: #090b10;
+    --fl-sidebar: #0c0f17;
+    --fl-surface: #0f131c;
+    --fl-surface-inset: #090b10;
+    --fl-border: rgba(30, 41, 59, 0.9);
+    --fl-text: #e2e8f0;
+    --fl-text-muted: #94a3b8;
+  }
+
+  html.light {
+    --fl-bg: #f8fafc;
+    --fl-sidebar: #ffffff;
+    --fl-surface: #ffffff;
+    --fl-surface-inset: #f1f5f9;
+    --fl-border: #cbd5e1;
+    --fl-text: #0f172a;
+    --fl-text-muted: #475569;
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
   html,
   body {
-    background-color: #090b10;
-    color: #e2e8f0;
+    background-color: var(--fl-bg);
+    color: var(--fl-text);
     font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto,
       sans-serif;
+  }
+
+  html.light .bg-\[\#090b10\] {
+    background-color: #f8fafc !important;
+  }
+  html.light .bg-\[\#0c0f17\] {
+    background-color: #ffffff !important;
+  }
+  html.light .bg-\[\#0f131c\],
+  html.light .bg-\[\#0f131c\]\/50,
+  html.light .bg-\[\#0f131c\]\/60 {
+    background-color: #ffffff !important;
+  }
+  html.light .bg-\[\#0b0e16\]\/95 {
+    background-color: rgba(255, 255, 255, 0.95) !important;
+  }
+  html.light .bg-slate-950,
+  html.light .bg-slate-900,
+  html.light .bg-slate-900\/90 {
+    background-color: #f1f5f9 !important;
+  }
+  html.light .bg-slate-800,
+  html.light .bg-slate-800\/80 {
+    background-color: #e2e8f0 !important;
+  }
+  html.light .border-slate-800,
+  html.light .border-slate-800\/90,
+  html.light .border-slate-800\/80,
+  html.light .border-slate-700 {
+    border-color: #cbd5e1 !important;
+  }
+  html.light .text-slate-100,
+  html.light .text-slate-200 {
+    color: #0f172a !important;
+  }
+  html.light .text-slate-300 {
+    color: #334155 !important;
+  }
+  html.light .text-slate-400,
+  html.light .text-slate-500 {
+    color: #64748b !important;
   }
 
   ::-webkit-scrollbar {
@@ -16,13 +82,10 @@
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #090b10;
+    background: var(--fl-bg);
   }
   ::-webkit-scrollbar-thumb {
-    background: #1e293b;
-    border-radius: 9999px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
     background: #334155;
+    border-radius: 9999px;
   }
 }

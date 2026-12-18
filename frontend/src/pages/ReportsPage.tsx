@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, reportDownloadUrl } from "../api";
 import { IconDownload } from "../components/Icons";
-import { ModeBadge, StatusBadge } from "../components/StatusBadge";
+import { ModeBadge, StatusBadge, formatIsoDateTime } from "../components/StatusBadge";
+import { Button, Card, EmptyState, JsonViewer } from "../components/ui/Primitives";
+import { useToast } from "../components/ui/Toast";
 import type { BugReport, RunRecord } from "../types";
 
 interface ReportsPageProps {
@@ -11,11 +13,11 @@ interface ReportsPageProps {
 }
 
 export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageProps) {
+  const { pushToast } = useToast();
   const [viewMode, setViewMode] = useState<"structured" | "markdown" | "json">("structured");
   const [report, setReport] = useState<BugReport | null>(null);
   const [markdown, setMarkdown] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const reportableRuns = runs.filter(
     (r) => r.lifecycle_status === "completed" || r.lifecycle_status === "inconclusive"
@@ -28,34 +30,39 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
       setMarkdown("");
       return;
     }
+    let cancelled = false;
     setErrorMsg(null);
     void Promise.all([api.getRunReport(effectiveRunId), api.getRunReportMarkdown(effectiveRunId)])
       .then(([rep, md]) => {
+        if (cancelled) return;
         setReport(rep);
         setMarkdown(md);
       })
       .catch((err) => {
+        if (cancelled) return;
         setReport(null);
         setMarkdown("");
         setErrorMsg(err instanceof Error ? err.message : "Report unavailable for this run");
       });
+    return () => {
+      cancelled = true;
+    };
   }, [effectiveRunId]);
 
   const handleCopyMarkdown = async () => {
     if (!markdown) return;
     try {
       await navigator.clipboard.writeText(markdown);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      pushToast("Copied Markdown report to clipboard", "success");
     } catch {
-      // clipboard blocked in headless mode
+      pushToast("Clipboard access unavailable", "warning");
     }
   };
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4">
-        <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-4 space-y-3">
+        <Card className="p-4 space-y-3">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             Generated Run Reports ({reportableRuns.length})
           </h2>
@@ -64,7 +71,7 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
               Complete an experiment run to generate an evidence-backed report.
             </p>
           ) : (
-            <div className="max-h-[480px] space-y-1.5 overflow-y-auto pr-1">
+            <div className="max-h-[520px] space-y-1.5 overflow-y-auto pr-1">
               {reportableRuns.map((r) => (
                 <button
                   key={r.run_id}
@@ -90,7 +97,7 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
               ))}
             </div>
           )}
-        </section>
+        </Card>
       </div>
 
       <div className="lg:col-span-8">
@@ -99,11 +106,12 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
             {errorMsg}
           </div>
         ) : !report ? (
-          <div className="rounded-xl border border-dashed border-slate-800 bg-[#0f131c]/50 p-10 text-center text-xs text-slate-400">
-            Select a completed run on the left to inspect or export its bug report.
-          </div>
+          <EmptyState
+            title="No Report Selected"
+            description="Select a completed run on the left to inspect its structured bug report or export JSON / Markdown."
+          />
         ) : (
-          <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-5 space-y-5">
+          <Card className="space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -114,7 +122,8 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
                   <StatusBadge status={report.verification_result.status} />
                 </div>
                 <div className="mt-1 font-mono text-[11px] text-slate-500">
-                  Report {report.report_id} · Run {report.run_id}
+                  Report {report.report_id} · Run {report.run_id} · Generated{" "}
+                  {formatIsoDateTime(report.generated_at)}
                 </div>
               </div>
 
@@ -135,17 +144,12 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
                   <IconDownload className="h-3.5 w-3.5" />
                   <span>Markdown</span>
                 </a>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyMarkdown()}
-                  className="rounded border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500"
-                >
-                  {copied ? "Copied!" : "Copy MD"}
-                </button>
+                <Button variant="secondary" onClick={() => void handleCopyMarkdown()}>
+                  Copy MD
+                </Button>
               </div>
             </div>
 
-            {/* Format Switcher */}
             <div className="flex gap-1.5 border-b border-slate-800 pb-3">
               {(["structured", "markdown", "json"] as const).map((m) => (
                 <button
@@ -164,16 +168,18 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
             </div>
 
             {viewMode === "json" ? (
-              <pre className="max-h-[540px] overflow-auto rounded border border-slate-800 bg-[#090b10] p-4 font-mono text-[11px] text-slate-200">
-                {JSON.stringify(report, null, 2)}
-              </pre>
+              <JsonViewer
+                data={report}
+                filename={`faultline-${report.run_id}-report.json`}
+                maxHeightClass="max-h-[540px]"
+              />
             ) : viewMode === "markdown" ? (
               <pre className="max-h-[540px] overflow-auto whitespace-pre-wrap rounded border border-slate-800 bg-[#090b10] p-4 font-mono text-xs text-slate-200">
                 {markdown}
               </pre>
             ) : (
               <div className="space-y-4 text-xs">
-                {/* VERIFIED OBSERVATION */}
+                {/* VERIFIED FACT */}
                 <div
                   className={`rounded-lg border p-4 ${
                     report.bug_reproduced
@@ -182,15 +188,21 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
                   }`}
                 >
                   <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-200">
-                    VERIFIED OBSERVATION
+                    VERIFIED FACT
                   </div>
                   <p className="mt-1.5 text-sm text-slate-100">
                     {report.verified_finding || report.summary}
                   </p>
                   {report.classification && (
-                    <div className="mt-2 font-mono text-[11px] text-slate-300">
-                      Severity: {report.classification.severity.toUpperCase()} | Categories:{" "}
-                      {report.classification.categories.join(", ") || "none"}
+                    <div className="mt-2 space-y-1 font-mono text-[11px] text-slate-300">
+                      <div>
+                        Severity: {report.classification.severity.toUpperCase()} | Categories:{" "}
+                        {report.classification.categories.join(", ") || "none"} | Affected
+                        Operation: {report.classification.affected_operation ?? "—"}
+                      </div>
+                      <div className="text-slate-400">
+                        {report.classification.severity_rationale}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -207,15 +219,20 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
                   </div>
                   <div className="rounded border border-slate-800 bg-[#090b10] p-3.5">
                     <div className="text-[11px] font-semibold uppercase text-slate-500">
-                      Observed Behaviour
+                      Observed Behaviour & Timestamps
                     </div>
                     <p className="mt-1.5 text-slate-300">{report.observed_behaviour}</p>
+                    <div className="mt-2 font-mono text-[10px] text-slate-500">
+                      Started: {formatIsoDateTime(report.timestamps.started_at)} | Completed:{" "}
+                      {formatIsoDateTime(report.timestamps.completed_at)}
+                    </div>
                   </div>
                 </div>
 
                 <div className="rounded border border-slate-800 bg-[#090b10] p-3.5">
                   <div className="text-[11px] font-semibold uppercase text-slate-500">
-                    Reproduction Steps
+                    Reproduction Steps & Evidence References ({report.screenshot_references.length}{" "}
+                    screenshots)
                   </div>
                   <ol className="mt-2 space-y-1 text-slate-300">
                     {report.reproduction_steps.map((s) => (
@@ -248,7 +265,7 @@ export function ReportsPage({ runs, selectedRunId, onSelectRunId }: ReportsPageP
                 </div>
               </div>
             )}
-          </section>
+          </Card>
         )}
       </div>
     </div>

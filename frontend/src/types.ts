@@ -24,8 +24,17 @@ export type ExperimentName =
   | "repeated_submission"
   | "refresh_during_operation";
 
+export type ThemeMode = "dark" | "light";
+
+export interface UserPreferences {
+  theme: ThemeMode;
+  defaultWorkflowId: string;
+  defaultSandboxMode: SandboxMode;
+}
+
 export type PageId =
   | "overview"
+  | "demo"
   | "workflows"
   | "experiments"
   | "compare"

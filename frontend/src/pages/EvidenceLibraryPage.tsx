@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, evidenceFileUrl } from "../api";
-import { IconClose } from "../components/Icons";
-import { StatusBadge, formatIsoDateTime } from "../components/StatusBadge";
-import type { EvidenceItem, RunRecord } from "../types";
+import { StatusBadge, formatIsoDateTime, formatIsoTime } from "../components/StatusBadge";
+import { Button, Card, EmptyState, JsonViewer, LoadingState, Modal } from "../components/ui/Primitives";
+import type { EvidenceItem, RunRecord, WorkflowEvent } from "../types";
 
 interface EvidenceLibraryPageProps {
   runs: RunRecord[];
@@ -10,7 +10,13 @@ interface EvidenceLibraryPageProps {
   onSelectRunId: (runId: string) => void;
 }
 
-type KindFilter = "all" | "screenshot" | "network_log" | "console_log" | "oracle_snapshot";
+type KindFilter =
+  | "all"
+  | "screenshot"
+  | "oracle_snapshot"
+  | "network_log"
+  | "console_log"
+  | "execution_events";
 
 export function EvidenceLibraryPage({
   runs,
@@ -21,11 +27,13 @@ export function EvidenceLibraryPage({
   const [workflowFilter, setWorkflowFilter] = useState("all");
   const [experimentFilter, setExperimentFilter] = useState("all");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>([]);
+  const [runEvents, setRunEvents] = useState<WorkflowEvent[]>([]);
   const [inspectedJson, setInspectedJson] = useState<{
     item: EvidenceItem;
     payload: unknown;
   } | null>(null);
   const [lightboxShot, setLightboxShot] = useState<EvidenceItem | null>(null);
+  const [zoomScale, setZoomScale] = useState<1 | 1.5 | 2>(1);
   const [loading, setLoading] = useState(false);
 
   const effectiveRunId = selectedRunId ?? runs[0]?.run_id ?? null;
@@ -43,15 +51,29 @@ export function EvidenceLibraryPage({
   useEffect(() => {
     if (!effectiveRunId) {
       setEvidenceItems([]);
+      setRunEvents([]);
       return;
     }
+    let cancelled = false;
     setLoading(true);
     setInspectedJson(null);
-    void api
-      .getRunEvidence(effectiveRunId)
-      .then(setEvidenceItems)
-      .catch(() => setEvidenceItems([]))
-      .finally(() => setLoading(false));
+    void Promise.all([api.getRunEvidence(effectiveRunId), api.getRunEvents(effectiveRunId)])
+      .then(([evs, evts]) => {
+        if (cancelled) return;
+        setEvidenceItems(evs);
+        setRunEvents(evts);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setEvidenceItems([]);
+        setRunEvents([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [effectiveRunId]);
 
   const visibleItems = evidenceItems.filter(
@@ -74,12 +96,13 @@ export function EvidenceLibraryPage({
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left Run Selector & Filters */}
       <div className="space-y-4 lg:col-span-4">
-        <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-4 space-y-3">
+        <Card className="p-4 space-y-3">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             Filter Runs & Evidence
           </h2>
           <div className="grid grid-cols-2 gap-2">
             <select
+              aria-label="Filter by workflow"
               value={workflowFilter}
               onChange={(e) => setWorkflowFilter(e.target.value)}
               className="rounded border border-slate-700 bg-[#090b10] px-2 py-1.5 text-xs text-slate-200"
@@ -89,6 +112,7 @@ export function EvidenceLibraryPage({
               <option value="reservation_sandbox">reservation_sandbox</option>
             </select>
             <select
+              aria-label="Filter by experiment"
               value={experimentFilter}
               onChange={(e) => setExperimentFilter(e.target.value)}
               className="rounded border border-slate-700 bg-[#090b10] px-2 py-1.5 text-xs text-slate-200"
@@ -129,19 +153,19 @@ export function EvidenceLibraryPage({
               ))
             )}
           </div>
-        </section>
+        </Card>
       </div>
 
       {/* Right Evidence Viewer */}
       <div className="space-y-5 lg:col-span-8">
         {!effectiveRunObj ? (
-          <div className="rounded-xl border border-dashed border-slate-800 bg-[#0f131c]/50 p-10 text-center text-xs text-slate-400">
-            Execute an experiment run to collect screenshots, sanitized network traces, console
-            events, and oracle database snapshots.
-          </div>
+          <EmptyState
+            title="Evidence Center Empty"
+            description="Execute an experiment run to collect screenshots, sanitized network traces, console logs, fault injection records, and SQLite oracle snapshots."
+          />
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800/90 bg-[#0f131c] p-4">
+            <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="font-mono text-sm font-semibold text-slate-100">
                   {effectiveRunObj.run_id}
@@ -152,33 +176,61 @@ export function EvidenceLibraryPage({
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {(["all", "screenshot", "oracle_snapshot", "network_log", "console_log"] as const).map(
-                  (k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setKindFilter(k)}
-                      className={`rounded border px-2.5 py-1 font-mono text-[11px] ${
-                        kindFilter === k
-                          ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
-                          : "border-slate-700 bg-[#090b10] text-slate-400"
-                      }`}
-                    >
-                      {k}
-                    </button>
-                  )
-                )}
+                {(
+                  [
+                    "all",
+                    "screenshot",
+                    "oracle_snapshot",
+                    "network_log",
+                    "console_log",
+                    "execution_events",
+                  ] as const
+                ).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setKindFilter(k)}
+                    className={`rounded border px-2.5 py-1 font-mono text-[11px] ${
+                      kindFilter === k
+                        ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
+                        : "border-slate-700 bg-[#090b10] text-slate-400"
+                    }`}
+                  >
+                    {k}
+                  </button>
+                ))}
               </div>
-            </div>
+            </Card>
 
             {loading ? (
-              <div className="rounded-lg border border-slate-800 bg-[#0f131c] p-6 text-xs text-slate-400">
-                Loading run evidence...
-              </div>
+              <LoadingState label="Loading run evidence and execution events..." />
+            ) : kindFilter === "execution_events" ? (
+              <Card className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  Execution & Fault Injection Events ({runEvents.length})
+                </h3>
+                <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
+                  {runEvents.map((ev) => (
+                    <div
+                      key={ev.event_id}
+                      className="rounded border border-slate-800 bg-[#090b10] px-3 py-2 text-xs"
+                    >
+                      <div className="flex justify-between font-mono text-[11px]">
+                        <span className="text-sky-300">
+                          [{ev.phase}] {ev.event_type}
+                        </span>
+                        <span className="text-slate-500">{formatIsoTime(ev.timestamp)}</span>
+                      </div>
+                      <p className="mt-1 text-slate-300">{ev.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </Card>
             ) : visibleItems.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-800 bg-[#0f131c] p-6 text-xs text-slate-400">
-                No evidence items match this filter.
-              </div>
+              <EmptyState
+                title="No Matching Evidence"
+                description="No captured artifacts match the selected evidence category."
+              />
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {visibleItems.map((item) =>
@@ -189,7 +241,10 @@ export function EvidenceLibraryPage({
                     >
                       <button
                         type="button"
-                        onClick={() => setLightboxShot(item)}
+                        onClick={() => {
+                          setZoomScale(1);
+                          setLightboxShot(item);
+                        }}
                         className="block w-full text-left"
                       >
                         <img
@@ -202,7 +257,7 @@ export function EvidenceLibraryPage({
                         <div className="font-medium text-slate-200">{item.label}</div>
                         <div className="mt-1 flex justify-between font-mono text-[11px] text-slate-500">
                           <span>{item.filename}</span>
-                          <span>{item.evidence_id}</span>
+                          <span>{formatIsoTime(item.created_at)}</span>
                         </div>
                       </div>
                     </div>
@@ -220,13 +275,13 @@ export function EvidenceLibraryPage({
                           {item.filename} · {formatIsoDateTime(item.created_at)}
                         </div>
                       </div>
-                      <button
-                        type="button"
+                      <Button
+                        variant="secondary"
                         onClick={() => void handleInspectJson(item)}
-                        className="mt-3 rounded border border-slate-700 bg-[#090b10] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500"
+                        className="mt-3"
                       >
                         Inspect Sanitized JSON
-                      </button>
+                      </Button>
                     </div>
                   )
                 )}
@@ -234,57 +289,68 @@ export function EvidenceLibraryPage({
             )}
 
             {inspectedJson && (
-              <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-4">
-                <div className="flex items-center justify-between">
-                  <div className="font-mono text-xs text-sky-300">
-                    {inspectedJson.item.filename} ({inspectedJson.item.evidence_id})
-                  </div>
+              <div className="space-y-2">
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => setInspectedJson(null)}
                     className="text-xs text-slate-400 hover:text-slate-200"
                   >
-                    Close
+                    Hide JSON Viewer
                   </button>
                 </div>
-                <pre className="mt-3 max-h-80 overflow-auto rounded border border-slate-800 bg-[#090b10] p-3 font-mono text-[11px] text-slate-200">
-                  {JSON.stringify(inspectedJson.payload, null, 2)}
-                </pre>
-              </section>
+                <JsonViewer
+                  data={inspectedJson.payload}
+                  filename={`${effectiveRunObj.run_id}-${inspectedJson.item.filename}`}
+                />
+              </div>
             )}
           </>
         )}
       </div>
 
-      {/* Screenshot Lightbox */}
-      {lightboxShot && effectiveRunObj && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onClick={() => setLightboxShot(null)}
-        >
-          <div
-            className="max-h-[90vh] max-w-5xl overflow-auto rounded-xl border border-slate-700 bg-[#0f131c] p-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <div className="text-sm font-medium text-slate-100">{lightboxShot.label}</div>
-              <button
-                type="button"
-                onClick={() => setLightboxShot(null)}
-                aria-label="Close screenshot viewer"
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-              >
-                <IconClose className="h-4 w-4" />
-              </button>
+      {/* Screenshot Lightbox with Zoom */}
+      <Modal
+        open={Boolean(lightboxShot && effectiveRunObj)}
+        title={lightboxShot?.label ?? "Screenshot Preview"}
+        onClose={() => setLightboxShot(null)}
+      >
+        {lightboxShot && effectiveRunObj && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-mono text-slate-400">
+                Run: <span className="text-slate-200">{effectiveRunObj.run_id}</span> ·{" "}
+                {effectiveRunObj.experiment} · {formatIsoDateTime(lightboxShot.created_at)}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">Zoom:</span>
+                {([1, 1.5, 2] as const).map((z) => (
+                  <button
+                    key={z}
+                    type="button"
+                    onClick={() => setZoomScale(z)}
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] ${
+                      zoomScale === z
+                        ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                        : "border-slate-700 bg-slate-900 text-slate-300"
+                    }`}
+                  >
+                    {z}x
+                  </button>
+                ))}
+              </div>
             </div>
-            <img
-              src={evidenceFileUrl(effectiveRunObj.run_id, lightboxShot.evidence_id)}
-              alt={lightboxShot.label}
-              className="max-h-[75vh] w-auto rounded border border-slate-800"
-            />
+            <div className="max-h-[72vh] overflow-auto rounded border border-slate-800 bg-[#090b10] p-2">
+              <img
+                src={evidenceFileUrl(effectiveRunObj.run_id, lightboxShot.evidence_id)}
+                alt={lightboxShot.label}
+                style={{ width: `${zoomScale * 100}%`, maxWidth: "none" }}
+                className="rounded"
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { ToastProvider, useToast } from "./components/ui/Toast";
 import { ComparisonPage } from "./pages/ComparisonPage";
+import { DemoGuidePage } from "./pages/DemoGuidePage";
 import { EvidenceLibraryPage } from "./pages/EvidenceLibraryPage";
 import { ExperimentsPage } from "./pages/ExperimentsPage";
 import { InvestigationsPage } from "./pages/InvestigationsPage";
@@ -19,10 +21,36 @@ import type {
   PageId,
   RunRecord,
   SandboxMode,
+  UserPreferences,
   WorkflowConfig,
 } from "./types";
 
-export default function App() {
+const PREFS_STORAGE_KEY = "faultline_ui_preferences_v1";
+
+function loadPreferences(): UserPreferences {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<UserPreferences>;
+      return {
+        theme: parsed.theme === "light" ? "light" : "dark",
+        defaultWorkflowId: parsed.defaultWorkflowId || "ordering_sandbox",
+        defaultSandboxMode: parsed.defaultSandboxMode === "protected" ? "protected" : "vulnerable",
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    theme: "dark",
+    defaultWorkflowId: "ordering_sandbox",
+    defaultSandboxMode: "vulnerable",
+  };
+}
+
+function FaultlineWorkspace() {
+  const { pushToast } = useToast();
+  const [preferences, setPreferences] = useState<UserPreferences>(loadPreferences);
   const [currentPage, setCurrentPage] = useState<PageId>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -37,10 +65,29 @@ export default function App() {
   const [sessions, setSessions] = useState<AgentSession[]>([]);
 
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [launchWorkflowId, setLaunchWorkflowId] = useState("ordering_sandbox");
-  const [launchMode, setLaunchMode] = useState<SandboxMode>("vulnerable");
+  const [launchWorkflowId, setLaunchWorkflowId] = useState(preferences.defaultWorkflowId);
+  const [launchMode, setLaunchMode] = useState<SandboxMode>(preferences.defaultSandboxMode);
   const [launchExperiment, setLaunchExperiment] =
     useState<ExperimentName>("post_commit_response_loss");
+
+  const wasDisconnectedRef = useRef(false);
+
+  // Sync theme class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (preferences.theme === "light") {
+      root.classList.remove("dark");
+      root.classList.add("light");
+    } else {
+      root.classList.remove("light");
+      root.classList.add("dark");
+    }
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(preferences));
+    } catch {
+      // ignore storage errors
+    }
+  }, [preferences]);
 
   const loadWorkspaceData = useCallback(async () => {
     setIsRefreshing(true);
@@ -59,7 +106,12 @@ export default function App() {
       setSessions(agentList);
       setBackendReachable(true);
       setConnectionError(null);
+      if (wasDisconnectedRef.current) {
+        wasDisconnectedRef.current = false;
+        pushToast("Reconnected to FAULTLINE backend API", "success");
+      }
     } catch (err) {
+      wasDisconnectedRef.current = true;
       setBackendReachable(false);
       setHealth(null);
       setConnectionError(
@@ -70,7 +122,7 @@ export default function App() {
     } finally {
       setIsRefreshing(false);
     }
-  }, []);
+  }, [pushToast]);
 
   useEffect(() => {
     void loadWorkspaceData();
@@ -84,7 +136,7 @@ export default function App() {
   const handleLaunchWorkflow = useCallback(
     (
       workflowId: string,
-      mode: SandboxMode = "vulnerable",
+      mode: SandboxMode = preferences.defaultSandboxMode,
       exp: ExperimentName = "post_commit_response_loss"
     ) => {
       setLaunchWorkflowId(workflowId);
@@ -92,8 +144,19 @@ export default function App() {
       setLaunchExperiment(exp);
       setCurrentPage("experiments");
     },
-    []
+    [preferences.defaultSandboxMode]
   );
+
+  const handleToggleTheme = useCallback(() => {
+    setPreferences((prev) => ({
+      ...prev,
+      theme: prev.theme === "dark" ? "light" : "dark",
+    }));
+  }, []);
+
+  const handleRunsChanged = useCallback(() => {
+    void loadWorkspaceData();
+  }, [loadWorkspaceData]);
 
   return (
     <div className="flex min-h-screen bg-[#090b10] text-slate-100">
@@ -112,6 +175,8 @@ export default function App() {
           currentPage={currentPage}
           backendReachable={backendReachable}
           isRefreshing={isRefreshing}
+          theme={preferences.theme}
+          onToggleTheme={handleToggleTheme}
           onRefresh={() => void loadWorkspaceData()}
           onNewInvestigation={() => setCurrentPage("investigations")}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -146,6 +211,15 @@ export default function App() {
               />
             )}
 
+            {currentPage === "demo" && (
+              <DemoGuidePage
+                runs={runs}
+                onRunsChanged={handleRunsChanged}
+                onSelectRun={handleSelectRun}
+                onNavigate={setCurrentPage}
+              />
+            )}
+
             {currentPage === "workflows" && (
               <WorkflowsPage workflows={workflows} onLaunchWorkflow={handleLaunchWorkflow} />
             )}
@@ -159,7 +233,7 @@ export default function App() {
                 initialExperiment={launchExperiment}
                 selectedRunId={selectedRunId}
                 onSelectRunId={setSelectedRunId}
-                onRunsChanged={() => void loadWorkspaceData()}
+                onRunsChanged={handleRunsChanged}
                 onNavigate={setCurrentPage}
               />
             )}
@@ -168,7 +242,7 @@ export default function App() {
               <ComparisonPage
                 workflows={workflows}
                 runs={runs}
-                onRunsChanged={() => void loadWorkspaceData()}
+                onRunsChanged={handleRunsChanged}
               />
             )}
 
@@ -177,7 +251,7 @@ export default function App() {
                 health={health}
                 workflows={workflows}
                 sessions={sessions}
-                onRunsChanged={() => void loadWorkspaceData()}
+                onRunsChanged={handleRunsChanged}
                 onSelectRun={handleSelectRun}
               />
             )}
@@ -206,7 +280,14 @@ export default function App() {
               <SettingsPage
                 health={health}
                 workflows={workflows}
+                experiments={experiments}
                 backendReachable={backendReachable}
+                preferences={preferences}
+                onUpdatePreferences={(next) => {
+                  setPreferences(next);
+                  setLaunchWorkflowId(next.defaultWorkflowId);
+                  setLaunchMode(next.defaultSandboxMode);
+                }}
                 onRefresh={() => void loadWorkspaceData()}
               />
             )}
@@ -214,5 +295,13 @@ export default function App() {
         </main>
       </div>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <FaultlineWorkspace />
+    </ToastProvider>
   );
 }

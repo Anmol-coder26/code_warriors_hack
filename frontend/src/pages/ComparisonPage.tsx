@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, evidenceFileUrl } from "../api";
-import { IconColumns, IconPlay } from "../components/Icons";
+import { IconColumns, IconDownload, IconPlay, IconRepeat } from "../components/Icons";
 import { StatusBadge } from "../components/StatusBadge";
+import { Button, Card, LoadingState } from "../components/ui/Primitives";
+import { useToast } from "../components/ui/Toast";
 import type {
   EvidenceItem,
   ExperimentName,
+  ReproducibilityResult,
   RunRecord,
   WorkflowConfig,
 } from "../types";
@@ -42,6 +45,7 @@ async function loadSideEvidence(run: RunRecord): Promise<SideEvidence> {
 }
 
 export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPageProps) {
+  const { pushToast } = useToast();
   const [workflowId, setWorkflowId] = useState("ordering_sandbox");
   const [experiment, setExperiment] = useState<ExperimentName>("post_commit_response_loss");
 
@@ -49,8 +53,13 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
   const [protRunId, setProtRunId] = useState<string>("");
   const [vulnSide, setVulnSide] = useState<SideEvidence | null>(null);
   const [protSide, setProtSide] = useState<SideEvidence | null>(null);
+  const [vulnLoading, setVulnLoading] = useState(false);
+  const [protLoading, setProtLoading] = useState(false);
 
+  const [repeatCount, setRepeatCount] = useState(3);
+  const [reproResult, setReproResult] = useState<ReproducibilityResult | null>(null);
   const [isRunningPair, setIsRunningPair] = useState(false);
+  const [isRepeating, setIsRepeating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const vulnCandidates = runs.filter(
@@ -69,15 +78,11 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
   );
 
   useEffect(() => {
-    if (!vulnRunId && vulnCandidates.length > 0) {
-      setVulnRunId(vulnCandidates[0].run_id);
-    }
+    if (!vulnRunId && vulnCandidates.length > 0) setVulnRunId(vulnCandidates[0].run_id);
   }, [vulnCandidates, vulnRunId]);
 
   useEffect(() => {
-    if (!protRunId && protCandidates.length > 0) {
-      setProtRunId(protCandidates[0].run_id);
-    }
+    if (!protRunId && protCandidates.length > 0) setProtRunId(protCandidates[0].run_id);
   }, [protCandidates, protRunId]);
 
   useEffect(() => {
@@ -86,7 +91,18 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
       setVulnSide(null);
       return;
     }
-    void loadSideEvidence(r).then(setVulnSide);
+    let cancelled = false;
+    setVulnLoading(true);
+    void loadSideEvidence(r)
+      .then((res) => {
+        if (!cancelled) setVulnSide(res);
+      })
+      .finally(() => {
+        if (!cancelled) setVulnLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [vulnRunId, runs]);
 
   useEffect(() => {
@@ -95,12 +111,24 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
       setProtSide(null);
       return;
     }
-    void loadSideEvidence(r).then(setProtSide);
+    let cancelled = false;
+    setProtLoading(true);
+    void loadSideEvidence(r)
+      .then((res) => {
+        if (!cancelled) setProtSide(res);
+      })
+      .finally(() => {
+        if (!cancelled) setProtLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [protRunId, runs]);
 
   const handleRunLiveComparison = async () => {
     setIsRunningPair(true);
     setErrorMsg(null);
+    setReproResult(null);
     try {
       const [vRun, pRun] = await Promise.all([
         api.createRun(
@@ -118,6 +146,7 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
       setVulnSide(vEv);
       setProtSide(pEv);
       onRunsChanged();
+      pushToast("Live Vulnerable vs Protected comparison completed", "success");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Live comparison failed");
     } finally {
@@ -125,25 +154,76 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
     }
   };
 
+  const handleRepeatFromCompare = async () => {
+    if (!vulnSide) return;
+    setIsRepeating(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.repeatRun(vulnSide.run.run_id, repeatCount, true);
+      setReproResult(res);
+      onRunsChanged();
+      pushToast(res.reproduction_label, res.reproduced_count > 0 ? "warning" : "success");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Repeat comparison failed");
+    } finally {
+      setIsRepeating(false);
+    }
+  };
+
+  const handleExportComparison = () => {
+    const payload = {
+      exported_at: new Date().toISOString(),
+      workflow_id: workflowId,
+      experiment,
+      vulnerable: vulnSide
+        ? {
+            run_id: vulnSide.run.run_id,
+            logical_operation_id: vulnSide.run.logical_operation_id,
+            verification: vulnSide.run.verification,
+            committed_records: vulnSide.oracleRecords,
+          }
+        : null,
+      protected: protSide
+        ? {
+            run_id: protSide.run.run_id,
+            logical_operation_id: protSide.run.logical_operation_id,
+            verification: protSide.run.verification,
+            committed_records: protSide.oracleRecords,
+          }
+        : null,
+      reproducibility: reproResult,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `faultline-comparison-${workflowId}-${experiment}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast("Exported comparison JSON report", "success");
+  };
+
   return (
     <div className="space-y-6">
-      {/* Header Mechanism Explanation + Live Trigger */}
-      <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-5">
+      <Card>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
-            <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-sky-400">
+            <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-sky-400">
               <IconColumns className="h-4 w-4" />
-              <span>How a Single Lost Response Causes Duplicate Transactions</span>
+              <span>ONE LOGICAL OPERATION. ONE LOST RESPONSE. TWO ACTUAL DATABASE OUTCOMES.</span>
             </div>
             <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-              When a server commits a mutation and the HTTP response is dropped before reaching the
-              browser, the user sees an ambiguous failure and retries with the same{" "}
-              <span className="font-mono text-slate-100">logical_operation_id</span>. Without
-              database-backed idempotency, the retry commits a second record.
+              When a server commits a mutation and the response is aborted before reaching the
+              browser, retrying the same{" "}
+              <span className="font-mono text-slate-100">logical_operation_id</span> creates a
+              duplicate transaction in the vulnerable implementation while the protected
+              implementation preserves single-record idempotency.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-end gap-2.5">
+          <div className="flex flex-wrap items-end gap-2">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">Workflow</label>
               <select
@@ -184,15 +264,20 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
                 <option value="baseline_normal">baseline_normal</option>
               </select>
             </div>
-            <button
-              type="button"
+            <Button
+              variant="primary"
               disabled={isRunningPair}
               onClick={() => void handleRunLiveComparison()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
             >
               <IconPlay className="h-3.5 w-3.5" />
-              <span>{isRunningPair ? "Executing Both Modes..." : "Run Live Comparison"}</span>
-            </button>
+              <span>{isRunningPair ? "Running Pair..." : "Run Live Comparison"}</span>
+            </Button>
+            {(vulnSide || protSide) && (
+              <Button variant="secondary" onClick={handleExportComparison}>
+                <IconDownload className="h-3.5 w-3.5" />
+                <span>Comparison JSON</span>
+              </Button>
+            )}
           </div>
         </div>
 
@@ -201,32 +286,31 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
             {errorMsg}
           </div>
         )}
-      </section>
+      </Card>
 
       {/* Side-by-Side Columns */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {[
           {
-            title: "MODE A: VULNERABLE",
+            title: "VULNERABLE IMPLEMENTATION",
             tone: "border-red-500/35",
             runId: vulnRunId,
             setRunId: setVulnRunId,
             candidates: vulnCandidates,
             side: vulnSide,
+            loading: vulnLoading,
           },
           {
-            title: "MODE B: PROTECTED (IDEMPOTENT)",
+            title: "PROTECTED IMPLEMENTATION",
             tone: "border-emerald-500/35",
             runId: protRunId,
             setRunId: setProtRunId,
             candidates: protCandidates,
             side: protSide,
+            loading: protLoading,
           },
         ].map((col) => (
-          <section
-            key={col.title}
-            className={`rounded-lg border ${col.tone} bg-[#0f131c] p-5 space-y-4`}
-          >
+          <Card key={col.title} className={`${col.tone} space-y-4`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-mono text-xs font-bold tracking-wider text-slate-200">
                 {col.title}
@@ -245,22 +329,23 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
               </select>
             </div>
 
-            {!col.side ? (
+            {col.loading ? (
+              <LoadingState label="Loading SQLite oracle records and evidence..." />
+            ) : !col.side ? (
               <div className="rounded-md border border-dashed border-slate-800 bg-[#090b10] p-6 text-center text-xs text-slate-500">
                 No run selected for this mode. Click{" "}
-                <span className="text-sky-300">Run Live Comparison</span> above to execute and
-                compare actual database records.
+                <span className="text-sky-300">Run Live Comparison</span> above.
               </div>
             ) : (
               <>
                 <div className="flex items-center justify-between rounded-md border border-slate-800 bg-[#090b10] p-3">
                   <div>
                     <div className="text-[11px] text-slate-400">
-                      Expected Max:{" "}
+                      Expected Record Count:{" "}
                       <span className="font-mono text-slate-100">
                         {col.side.run.verification?.expected_max_count ?? 1}
                       </span>{" "}
-                      | Actual Committed:{" "}
+                      | Actual Record Count:{" "}
                       <span
                         className={`font-mono font-bold ${
                           col.side.run.verification?.status === "failed"
@@ -305,7 +390,7 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
                 {col.side.screenshots.length > 0 && (
                   <div>
                     <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Final Browser State Screenshot
+                      Final Browser Evidence
                     </h3>
                     <img
                       src={evidenceFileUrl(
@@ -319,9 +404,77 @@ export function ComparisonPage({ workflows, runs, onRunsChanged }: ComparisonPag
                 )}
               </>
             )}
-          </section>
+          </Card>
         ))}
       </div>
+
+      {/* Repeat & Regression Comparison */}
+      {vulnSide && (
+        <Card className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Repeat Reproducibility & Protected Regression Check
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Re-runs {vulnSide.run.run_id} across N isolated runs and compares against protected
+                mode.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                aria-label="Comparison repeat count"
+                type="number"
+                min={1}
+                max={5}
+                value={repeatCount}
+                onChange={(e) => {
+                  const p = parseInt(e.target.value, 10);
+                  if (!Number.isNaN(p)) setRepeatCount(Math.min(5, Math.max(1, p)));
+                }}
+                className="w-16 rounded border border-slate-700 bg-[#090b10] px-2 py-1 text-xs text-slate-100"
+              />
+              <Button
+                variant="secondary"
+                disabled={isRepeating}
+                onClick={() => void handleRepeatFromCompare()}
+              >
+                <IconRepeat className={`h-3.5 w-3.5 ${isRepeating ? "animate-spin" : ""}`} />
+                <span>{isRepeating ? "Repeating..." : `Repeat ${repeatCount}x + Compare`}</span>
+              </Button>
+            </div>
+          </div>
+
+          {reproResult && (
+            <div className="rounded-md border border-sky-500/35 bg-[#090b10] p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono font-semibold text-sky-300">
+                  {reproResult.reproduction_label}
+                </span>
+                {reproResult.protected_comparison && (
+                  <span className="font-mono text-emerald-300">
+                    Protected comparison: {reproResult.protected_comparison.status} (count=
+                    {reproResult.protected_comparison.actual_count})
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {reproResult.attempt_runs.map((a) => (
+                  <div
+                    key={a.run_id}
+                    className="flex items-center justify-between rounded border border-slate-800 px-2.5 py-1.5"
+                  >
+                    <span className="font-mono text-slate-300">
+                      Attempt {a.attempt} (count={a.actual_count ?? "—"})
+                    </span>
+                    <StatusBadge status={a.status} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
     </div>
   );
 }

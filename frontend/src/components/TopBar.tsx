@@ -1,10 +1,14 @@
-import type { PageId } from "../types";
-import { IconBot, IconMenu, IconRefresh } from "./Icons";
+import type { PageId, ThemeMode } from "../types";
+import { IconBot, IconMenu, IconMoon, IconRefresh, IconSun } from "./Icons";
 
 const PAGE_TITLES: Record<PageId, { title: string; subtitle: string }> = {
   overview: {
     title: "Overview",
     subtitle: "Operational resilience posture derived from executed runs",
+  },
+  demo: {
+    title: "3-Minute Demo Workspace",
+    subtitle: "Guided live walkthrough: one logical operation, one lost response, two database outcomes",
   },
   workflows: {
     title: "Workflows",
@@ -44,6 +48,8 @@ interface TopBarProps {
   currentPage: PageId;
   backendReachable: boolean;
   isRefreshing: boolean;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   onRefresh: () => void;
   onNewInvestigation: () => void;
   onOpenMobileMenu: () => void;
@@ -53,6 +59,8 @@ export function TopBar({
   currentPage,
   backendReachable,
   isRefreshing,
+  theme,
+  onToggleTheme,
   onRefresh,
   onNewInvestigation,
   onOpenMobileMenu,
@@ -96,6 +104,20 @@ export function TopBar({
             />
             {backendReachable ? "API Connected" : "API Disconnected"}
           </span>
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            className="inline-flex items-center justify-center rounded-md border border-slate-700/80 bg-slate-900 p-1.5 text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500/60"
+          >
+            {theme === "dark" ? (
+              <IconSun className="h-3.5 w-3.5" />
+            ) : (
+              <IconMoon className="h-3.5 w-3.5" />
+            )}
+          </button>
 
           <button
             type="button"

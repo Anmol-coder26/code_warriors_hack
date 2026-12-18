@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, evidenceFileUrl, subscribeRunStream } from "../api";
 import { IconPlay, IconRepeat } from "../components/Icons";
 import { ModeBadge, StatusBadge, formatIsoTime } from "../components/StatusBadge";
+import { Button, Card, EmptyState } from "../components/ui/Primitives";
+import { useToast } from "../components/ui/Toast";
 import type {
   EvidenceItem,
   ExperimentName,
@@ -31,7 +33,7 @@ const EXECUTION_STAGES = [
   { key: "EXECUTE", label: "EXECUTE", phases: ["browser", "fault"] },
   { key: "OBSERVE", label: "OBSERVE", phases: ["oracle"] },
   { key: "VERIFY", label: "VERIFY", phases: ["verification"] },
-  { key: "ADAPT", label: "ADAPT / CLEANUP", phases: ["cleanup"] },
+  { key: "ADAPT", label: "ADAPT", phases: ["cleanup"] },
 ] as const;
 
 export function ExperimentsPage({
@@ -45,12 +47,12 @@ export function ExperimentsPage({
   onRunsChanged,
   onNavigate,
 }: ExperimentsPageProps) {
+  const { pushToast } = useToast();
   const [workflowId, setWorkflowId] = useState(initialWorkflowId);
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(initialMode);
   const [experiment, setExperiment] = useState<ExperimentName>(initialExperiment);
   const [delayMs, setDelayMs] = useState(2500);
 
-  // Workflow-specific inputs
   const [itemName, setItemName] = useState("Mechanical Keyboard");
   const [quantity, setQuantity] = useState(1);
   const [customerNote, setCustomerNote] = useState("FAULTLINE test order");
@@ -107,13 +109,14 @@ export function ExperimentsPage({
     void loadRunSnapshot(selectedRunId);
   }, [selectedRunId]);
 
-  // Live SSE stream with automatic polling fallback when run is queued/running
+  const onRunsChangedRef = useRef(onRunsChanged);
+  onRunsChangedRef.current = onRunsChanged;
+
+  const isRunActive =
+    activeRun?.lifecycle_status === "queued" || activeRun?.lifecycle_status === "running";
+
   useEffect(() => {
-    if (
-      !selectedRunId ||
-      !activeRun ||
-      (activeRun.lifecycle_status !== "queued" && activeRun.lifecycle_status !== "running")
-    ) {
+    if (!selectedRunId || !isRunActive) {
       setStreamMode("idle");
       return;
     }
@@ -124,7 +127,7 @@ export function ExperimentsPage({
       if (fallbackPollTimer !== null) return;
       fallbackPollTimer = window.setInterval(() => {
         void loadRunSnapshot(selectedRunId);
-        onRunsChanged();
+        onRunsChangedRef.current();
       }, 650);
     };
 
@@ -138,7 +141,7 @@ export function ExperimentsPage({
       onTerminalStatus: () => {
         setStreamMode("idle");
         void loadRunSnapshot(selectedRunId);
-        onRunsChanged();
+        onRunsChangedRef.current();
       },
       onError: () => {
         startPolling();
@@ -151,7 +154,7 @@ export function ExperimentsPage({
         window.clearInterval(fallbackPollTimer);
       }
     };
-  }, [selectedRunId, activeRun?.lifecycle_status, onRunsChanged]);
+  }, [selectedRunId, isRunActive]);
 
   const handleLaunch = async () => {
     setIsLaunching(true);
@@ -178,8 +181,11 @@ export function ExperimentsPage({
       setEvidence([]);
       onSelectRunId(created.run_id);
       onRunsChanged();
+      pushToast(`Started run ${created.run_id} (${experiment})`, "info");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to launch experiment");
+      const msg = err instanceof Error ? err.message : "Failed to launch experiment";
+      setErrorMsg(msg);
+      pushToast(msg, "error");
     } finally {
       setIsLaunching(false);
     }
@@ -193,8 +199,11 @@ export function ExperimentsPage({
       const res = await api.repeatRun(activeRun.run_id, repeatCount, compareProtected);
       setReproResult(res);
       onRunsChanged();
+      pushToast(res.reproduction_label, res.reproduced_count > 0 ? "warning" : "success");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Repeat execution failed");
+      const msg = err instanceof Error ? err.message : "Repeat execution failed";
+      setErrorMsg(msg);
+      pushToast(msg, "error");
     } finally {
       setIsRepeating(false);
     }
@@ -209,26 +218,35 @@ export function ExperimentsPage({
         e.event_type.includes("double") ||
         e.event_type.includes("refresh"))
   );
+  const browserObs = events.filter((e) => e.phase === "browser").slice(-2);
   const screenshots = evidence.filter((e) => e.kind === "screenshot");
 
+  const safeStatus =
+    activeRun?.verification?.status ??
+    (["queued", "running", "completed", "failed", "blocked", "inconclusive", "error"].includes(
+      activeRun?.lifecycle_status ?? ""
+    )
+      ? activeRun?.lifecycle_status
+      : "unknown");
+
   return (
-    <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-      {/* Left: Execution Configurator */}
-      <div className="space-y-5 xl:col-span-4">
-        <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-5 space-y-4">
+    <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+      {/* COLUMN 1 (LEFT): Experiment Configuration */}
+      <div className="space-y-5 xl:col-span-3">
+        <Card className="space-y-4">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            Experiment Configuration
+            1. Configuration
           </h2>
 
           <div>
-            <label htmlFor="exp-workflow-select" className="mb-1.5 block text-xs text-slate-400">
+            <label htmlFor="exp-workflow-select" className="mb-1 block text-xs text-slate-400">
               Workflow Target
             </label>
             <select
               id="exp-workflow-select"
               value={workflowId}
               onChange={(e) => setWorkflowId(e.target.value)}
-              className="w-full rounded-md border border-slate-700 bg-[#090b10] px-3 py-2 text-sm text-slate-100"
+              className="w-full rounded-md border border-slate-700 bg-[#090b10] px-2.5 py-2 text-xs text-slate-100"
             >
               {workflows.length === 0 ? (
                 <option value="ordering_sandbox">Reference Ordering Sandbox</option>
@@ -243,14 +261,14 @@ export function ExperimentsPage({
           </div>
 
           <div>
-            <span className="mb-1.5 block text-xs text-slate-400">Sandbox Mode</span>
+            <span className="mb-1 block text-xs text-slate-400">Sandbox Mode</span>
             <div className="grid grid-cols-2 gap-2">
               {(["vulnerable", "protected"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   onClick={() => setSandboxMode(m)}
-                  className={`rounded-md border px-3 py-2 text-xs font-semibold transition ${
+                  className={`rounded-md border px-2.5 py-2 text-xs font-semibold transition ${
                     sandboxMode === m
                       ? m === "vulnerable"
                         ? "border-red-500/60 bg-red-500/15 text-red-200"
@@ -265,14 +283,14 @@ export function ExperimentsPage({
           </div>
 
           <div>
-            <label htmlFor="exp-strategy-select" className="mb-1.5 block text-xs text-slate-400">
+            <label htmlFor="exp-strategy-select" className="mb-1 block text-xs text-slate-400">
               Fault Strategy
             </label>
             <select
               id="exp-strategy-select"
               value={experiment}
               onChange={(e) => setExperiment(e.target.value as ExperimentName)}
-              className="w-full rounded-md border border-slate-700 bg-[#090b10] px-3 py-2 text-sm text-slate-100"
+              className="w-full rounded-md border border-slate-700 bg-[#090b10] px-2.5 py-2 text-xs text-slate-100"
             >
               {experiments
                 .filter((e) => supportedFaults.includes(e.name))
@@ -283,136 +301,125 @@ export function ExperimentsPage({
                 ))}
             </select>
             {selectedExpMeta && (
-              <p className="mt-1.5 text-xs text-slate-400">{selectedExpMeta.description}</p>
+              <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
+                {selectedExpMeta.description}
+              </p>
             )}
           </div>
 
-          {/* Workflow-specific input fields */}
           {workflowId === "reservation_sandbox" ? (
-            <div className="space-y-3 rounded-md border border-slate-800 bg-[#090b10] p-3">
-              <div className="text-[11px] font-mono uppercase text-slate-500">
+            <div className="space-y-2.5 rounded-md border border-slate-800 bg-[#090b10] p-3">
+              <div className="font-mono text-[10px] uppercase text-slate-500">
                 Reservation Inputs
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Resource Slot</label>
-                <select
-                  value={slotName}
-                  onChange={(e) => setSlotName(e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-                >
-                  <option value="GPU Cluster Node 1">GPU Cluster Node 1 (Cap 5)</option>
-                  <option value="Conference Room A">Conference Room A (Cap 5)</option>
-                  <option value="Lab Bench 04">Lab Bench 04 (Cap 5)</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-400">Seats (1–5)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={5}
-                    value={seats}
-                    onChange={(e) =>
-                      setSeats(Math.min(5, Math.max(1, Number(e.target.value) || 1)))
-                    }
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-slate-400">Requester</label>
-                  <input
-                    type="text"
-                    value={requesterName}
-                    onChange={(e) => setRequesterName(e.target.value)}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-                  />
-                </div>
+              <select
+                aria-label="Resource Slot"
+                value={slotName}
+                onChange={(e) => setSlotName(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              >
+                <option value="GPU Cluster Node 1">GPU Cluster Node 1</option>
+                <option value="Conference Room A">Conference Room A</option>
+                <option value="Lab Bench 04">Lab Bench 04</option>
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  aria-label="Seats"
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={seats}
+                  onChange={(e) => setSeats(Math.min(5, Math.max(1, Number(e.target.value) || 1)))}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                />
+                <input
+                  aria-label="Requester"
+                  type="text"
+                  value={requesterName}
+                  onChange={(e) => setRequesterName(e.target.value)}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                />
               </div>
             </div>
           ) : (
-            <div className="space-y-3 rounded-md border border-slate-800 bg-[#090b10] p-3">
-              <div className="text-[11px] font-mono uppercase text-slate-500">Order Inputs</div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-400">Item</label>
-                  <select
-                    value={itemName}
-                    onChange={(e) => setItemName(e.target.value)}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-                  >
-                    <option value="Mechanical Keyboard">Mechanical Keyboard</option>
-                    <option value="USB-C Dock">USB-C Dock</option>
-                    <option value="NVMe SSD 1TB">NVMe SSD 1TB</option>
-                    <option value="Ergonomic Mouse">Ergonomic Mouse</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-slate-400">Quantity</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={50}
-                    value={quantity}
-                    onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Customer Note</label>
+            <div className="space-y-2.5 rounded-md border border-slate-800 bg-[#090b10] p-3">
+              <div className="font-mono text-[10px] uppercase text-slate-500">Order Inputs</div>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Item"
+                  value={itemName}
+                  onChange={(e) => setItemName(e.target.value)}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                >
+                  <option value="Mechanical Keyboard">Mechanical Keyboard</option>
+                  <option value="USB-C Dock">USB-C Dock</option>
+                  <option value="NVMe SSD 1TB">NVMe SSD 1TB</option>
+                  <option value="Ergonomic Mouse">Ergonomic Mouse</option>
+                </select>
                 <input
-                  type="text"
-                  value={customerNote}
-                  onChange={(e) => setCustomerNote(e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                  aria-label="Quantity"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={quantity}
+                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
                 />
               </div>
+              <input
+                aria-label="Customer Note"
+                type="text"
+                value={customerNote}
+                onChange={(e) => setCustomerNote(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              />
             </div>
           )}
 
           {experiment === "delayed_response" && (
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Bounded Delay (ms)</label>
+              <label htmlFor="delay-ms-input" className="mb-1 block text-xs text-slate-400">
+                Bounded Delay (ms)
+              </label>
               <input
+                id="delay-ms-input"
                 type="number"
                 min={250}
                 max={10000}
                 step={250}
                 value={delayMs}
                 onChange={(e) => setDelayMs(Math.max(250, Number(e.target.value) || 2500))}
-                className="w-full rounded-md border border-slate-700 bg-[#090b10] px-3 py-2 text-xs text-slate-100"
+                className="w-full rounded-md border border-slate-700 bg-[#090b10] px-2.5 py-1.5 text-xs text-slate-100"
               />
             </div>
           )}
 
           {errorMsg && (
-            <div className="rounded-md border border-red-500/40 bg-red-950/40 p-2.5 text-xs text-red-200">
+            <div className="rounded border border-red-500/40 bg-red-950/40 p-2.5 text-xs text-red-200">
               {errorMsg}
             </div>
           )}
 
-          <button
-            type="button"
+          <Button
+            variant="primary"
             disabled={isLaunching}
             onClick={() => void handleLaunch()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+            className="w-full py-2.5 text-sm"
           >
             <IconPlay className="h-4 w-4" />
-            <span>{isLaunching ? "Launching Chromium..." : "Run Real Experiment"}</span>
-          </button>
-        </section>
+            <span>{isLaunching ? "Launching..." : "Run Real Experiment"}</span>
+          </Button>
+        </Card>
 
-        {/* Repeat & Reproducibility Panel */}
         {activeRun && activeRun.verification && (
-          <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-5 space-y-3">
+          <Card className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Reproducibility Check
+                Reproducibility
               </h2>
-              <span className="font-mono text-[11px] text-slate-500">POST /repeat</span>
+              <span className="font-mono text-[10px] text-slate-500">POST /repeat</span>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label htmlFor="repeat-count-input" className="mb-1 block text-xs text-slate-400">
                   Repetitions (1–5)
@@ -429,10 +436,10 @@ export function ExperimentsPage({
                       setRepeatCount(Math.min(5, Math.max(1, parsed)));
                     }
                   }}
-                  className="w-full rounded border border-slate-700 bg-[#090b10] px-2.5 py-1.5 text-xs text-slate-100"
+                  className="w-full rounded border border-slate-700 bg-[#090b10] px-2 py-1.5 text-xs text-slate-100"
                 />
               </div>
-              <label className="flex items-center gap-2 pt-5 text-xs text-slate-300 cursor-pointer">
+              <label className="flex items-center gap-1.5 pt-5 text-xs text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={compareProtected}
@@ -442,233 +449,110 @@ export function ExperimentsPage({
                 <span>Compare Protected</span>
               </label>
             </div>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
               data-testid="repeat-submit-btn"
               disabled={isRepeating}
               onClick={() => void handleRepeat()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500 disabled:opacity-50"
+              className="w-full py-2"
             >
               <IconRepeat className={`h-3.5 w-3.5 ${isRepeating ? "animate-spin" : ""}`} />
-              <span>
-                {isRepeating ? "Executing Repeat Suite..." : `Repeat ${repeatCount}x & Verify`}
-              </span>
-            </button>
-          </section>
+              <span>{isRepeating ? "Repeating..." : `Repeat ${repeatCount}x & Verify`}</span>
+            </Button>
+          </Card>
         )}
       </div>
 
-      {/* Right: Execution Monitor + Verification + Evidence */}
-      <div className="space-y-6 xl:col-span-8">
+      {/* COLUMN 2 (CENTER): Execution Timeline */}
+      <div className="space-y-5 xl:col-span-5">
         {!activeRun ? (
-          <div className="flex min-h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-[#0f131c]/50 p-10 text-center">
-            <h2 className="text-base font-semibold text-slate-200">
-              Execution Monitor Ready
-            </h2>
-            <p className="mt-2 max-w-md text-sm text-slate-400">
-              Select a workflow, sandbox mode, and fault strategy on the left, then click{" "}
-              <span className="text-sky-300">Run Real Experiment</span> to stream live Playwright
-              execution events and inspect independent database verification.
-            </p>
-          </div>
+          <EmptyState
+            title="2. Execution Timeline"
+            description="Configure a workflow and fault strategy on the left and click Run Real Experiment to stream live Playwright events."
+          />
         ) : (
-          <>
-            {/* Execution Monitor Header & Stage Pipeline */}
-            <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-semibold text-slate-100">
-                      {activeRun.run_id}
-                    </span>
-                    <ModeBadge mode={activeRun.sandbox_mode} />
-                    <StatusBadge
-                      status={activeRun.verification?.status ?? activeRun.lifecycle_status}
-                    />
-                    {streamMode !== "idle" && (
-                      <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-300">
-                        LIVE ({streamMode.toUpperCase()})
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1.5 text-xs text-slate-400">
-                    Workflow: <span className="font-mono text-slate-200">{activeRun.workflow_id}</span>{" "}
-                    · Experiment:{" "}
-                    <span className="font-mono text-slate-200">{activeRun.experiment}</span> ·
-                    Logical Op:{" "}
-                    <span className="font-mono text-slate-200">
-                      {activeRun.logical_operation_id ?? "pending"}
-                    </span>
-                  </div>
-                </div>
-
-                {activeRun.verification && (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate("evidence")}
-                      className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
-                    >
-                      Evidence ({evidence.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate("reports")}
-                      className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
-                    >
-                      Open Report
-                    </button>
-                  </div>
+          <Card className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                2. Execution Timeline
+              </h2>
+              <div className="flex items-center gap-2">
+                {streamMode !== "idle" && (
+                  <span className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                    LIVE ({streamMode.toUpperCase()})
+                  </span>
                 )}
+                <StatusBadge status={safeStatus} />
               </div>
+            </div>
 
-              {/* PLAN -> EXECUTE -> OBSERVE -> VERIFY -> ADAPT Stage Strip */}
-              <div className="mt-4 grid grid-cols-5 gap-2">
-                {EXECUTION_STAGES.map((stage) => {
-                  const active = stage.phases.some((p) => seenPhases.has(p));
-                  return (
-                    <div
-                      key={stage.key}
-                      className={`rounded border px-2.5 py-2 text-center font-mono text-[11px] ${
-                        active
-                          ? "border-sky-500/50 bg-sky-500/10 text-sky-200"
-                          : "border-slate-800 bg-[#090b10] text-slate-500"
-                      }`}
-                    >
-                      {stage.label}
-                    </div>
-                  );
-                })}
+            <div className="rounded border border-slate-800 bg-[#090b10] p-3 text-xs space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono font-semibold text-slate-100">{activeRun.run_id}</span>
+                <ModeBadge mode={activeRun.sandbox_mode} />
               </div>
+              <div className="font-mono text-[11px] text-slate-400">
+                {activeRun.workflow_id} · {activeRun.experiment}
+              </div>
+              <div className="font-mono text-[11px] text-slate-500 break-all">
+                Op: {activeRun.logical_operation_id ?? "initializing..."}
+              </div>
+            </div>
 
-              {/* Verification Result Card */}
-              {activeRun.verification && (
+            {/* Stage Strip */}
+            <div className="grid grid-cols-5 gap-1.5">
+              {EXECUTION_STAGES.map((stage) => {
+                const active = stage.phases.some((p) => seenPhases.has(p));
+                return (
+                  <div
+                    key={stage.key}
+                    className={`rounded border px-1.5 py-1.5 text-center font-mono text-[10px] ${
+                      active
+                        ? "border-sky-500/50 bg-sky-500/10 text-sky-200"
+                        : "border-slate-800 bg-[#090b10] text-slate-500"
+                    }`}
+                  >
+                    {stage.label}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Fault Confirmation & Browser Observations */}
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded border border-slate-800 bg-[#090b10] p-2.5">
+                <div className="uppercase text-slate-500">Fault Injection</div>
                 <div
-                  className={`mt-4 rounded-lg border p-4 ${
-                    activeRun.verification.status === "failed"
-                      ? "border-red-500/40 bg-red-950/20"
-                      : activeRun.verification.status === "passed"
-                        ? "border-emerald-500/40 bg-emerald-950/20"
-                        : "border-amber-500/40 bg-amber-950/20"
+                  className={`mt-1 font-mono font-semibold ${
+                    faultConfirmed ? "text-amber-300" : "text-slate-400"
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                      Independent Database Verification
-                    </div>
-                    <div className="font-mono text-xs text-slate-300">
-                      Fault Confirmed: {faultConfirmed ? "YES" : "NO"} | Preconditions:{" "}
-                      {String(activeRun.verification.preconditions_met)}
-                    </div>
-                  </div>
-                  <div className="mt-1 font-mono text-[11px] text-slate-400">
-                    Invariant: ONE LOGICAL OPERATION MUST CREATE AT MOST{" "}
-                    {activeRun.verification.expected_max_count} RECORD (
-                    {activeRun.verification.invariant})
-                  </div>
-
-                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="rounded border border-slate-800/90 bg-[#090b10] p-2.5">
-                      <div className="text-[10px] uppercase text-slate-500">Expected Max</div>
-                      <div className="mt-0.5 font-mono text-lg font-bold text-slate-100 tabular-nums">
-                        {activeRun.verification.expected_max_count}
-                      </div>
-                    </div>
-                    <div className="rounded border border-slate-800/90 bg-[#090b10] p-2.5">
-                      <div className="text-[10px] uppercase text-slate-500">Actual Committed</div>
-                      <div
-                        className={`mt-0.5 font-mono text-lg font-bold tabular-nums ${
-                          activeRun.verification.status === "failed"
-                            ? "text-red-400"
-                            : activeRun.verification.status === "passed"
-                              ? "text-emerald-400"
-                              : "text-amber-300"
-                        }`}
-                      >
-                        {activeRun.verification.actual_count}
-                      </div>
-                    </div>
-                    <div className="rounded border border-slate-800/90 bg-[#090b10] p-2.5">
-                      <div className="text-[10px] uppercase text-slate-500">Failure Stage</div>
-                      <div className="mt-1 font-mono text-xs text-slate-200 truncate">
-                        {activeRun.verification.failure_stage ?? "none"}
-                      </div>
-                    </div>
-                    <div className="rounded border border-slate-800/90 bg-[#090b10] p-2.5">
-                      <div className="text-[10px] uppercase text-slate-500">Duration</div>
-                      <div className="mt-1 font-mono text-xs text-slate-200 tabular-nums">
-                        {activeRun.verification.duration_ms ?? 0} ms
-                      </div>
-                    </div>
-                  </div>
-
-                  <p className="mt-3 text-xs text-slate-200">{activeRun.verification.details}</p>
+                  {faultConfirmed ? "CONFIRMED" : "PENDING / NONE"}
                 </div>
-              )}
-            </section>
-
-            {/* Reproducibility Results Card */}
-            {reproResult && (
-              <section className="rounded-lg border border-sky-500/40 bg-[#0f131c] p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-100">
-                    Reproduction Results
-                  </h3>
-                  <span className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-0.5 font-mono text-xs text-sky-200">
-                    {reproResult.reproduction_label}
-                  </span>
-                </div>
-                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {reproResult.attempt_runs.map((att) => (
-                    <div
-                      key={att.run_id}
-                      className="rounded border border-slate-800 bg-[#090b10] p-3 text-xs"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-slate-300">Attempt {att.attempt}</span>
-                        <StatusBadge status={att.status} />
-                      </div>
-                      <div className="mt-1.5 font-mono text-[11px] text-slate-400">
-                        {att.run_id} · count={att.actual_count ?? "—"}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                {reproResult.protected_comparison && (
-                  <div className="mt-3 rounded border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-emerald-300">
-                        Protected Mode Regression Comparison (
-                        {reproResult.protected_comparison.run_id})
-                      </span>
-                      <StatusBadge status={reproResult.protected_comparison.status} />
-                    </div>
-                    <p className="mt-1 text-slate-300">
-                      Actual count: {reproResult.protected_comparison.actual_count} —{" "}
-                      {reproResult.protected_comparison.details}
-                    </p>
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* Chronological Events Feed */}
-            <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Timestamped Execution Events ({events.length})
-                </h3>
               </div>
-              <div className="mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1">
+              <div className="rounded border border-slate-800 bg-[#090b10] p-2.5">
+                <div className="uppercase text-slate-500">Browser Observations</div>
+                <div className="mt-1 font-mono text-slate-200 truncate">
+                  {browserObs.length > 0 ? browserObs[browserObs.length - 1].event_type : "pending"}
+                </div>
+              </div>
+            </div>
+
+            {/* Chronological Event Feed */}
+            <div>
+              <div className="mb-2 text-[11px] font-mono uppercase text-slate-500">
+                Chronological Events ({events.length})
+              </div>
+              <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
                 {events.length === 0 ? (
                   <p className="text-xs text-slate-500">Waiting for backend workflow events...</p>
                 ) : (
                   events.map((ev) => (
                     <div
                       key={ev.event_id}
-                      className="rounded border border-slate-800/80 bg-[#090b10] px-3 py-2 text-xs"
+                      className="rounded border border-slate-800/80 bg-[#090b10] px-2.5 py-2 text-xs"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
                         <span
                           className={
                             ev.phase === "fault"
@@ -684,29 +568,164 @@ export function ExperimentsPage({
                         </span>
                         <span className="text-slate-500">{formatIsoTime(ev.timestamp)}</span>
                       </div>
-                      <p className="mt-1 text-slate-300">{ev.message}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-300">{ev.message}</p>
                     </div>
                   ))
                 )}
               </div>
-            </section>
+            </div>
+          </Card>
+        )}
+      </div>
 
-            {/* Quick Screenshot Preview */}
+      {/* COLUMN 3 (RIGHT): Live Verification & Findings */}
+      <div className="space-y-5 xl:col-span-4">
+        {!activeRun ? (
+          <EmptyState
+            title="3. Live Verification & Findings"
+            description="Independent SQLite oracle verification, browser screenshots, and report exports will appear here once execution begins."
+          />
+        ) : (
+          <>
+            <Card className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  3. Verification & Findings
+                </h2>
+                {activeRun.verification && (
+                  <div className="flex gap-1.5">
+                    <Button onClick={() => onNavigate("evidence")}>
+                      Evidence ({evidence.length})
+                    </Button>
+                    <Button variant="primary" onClick={() => onNavigate("reports")}>
+                      Report
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {!activeRun.verification ? (
+                <div className="rounded border border-amber-500/30 bg-amber-950/15 p-4 text-xs text-amber-200">
+                  Lifecycle state: <span className="font-mono uppercase">{safeStatus}</span>.
+                  Awaiting independent database oracle verification...
+                </div>
+              ) : (
+                <div
+                  className={`rounded-lg border p-4 space-y-3 ${
+                    activeRun.verification.status === "failed"
+                      ? "border-red-500/40 bg-red-950/20"
+                      : activeRun.verification.status === "passed"
+                        ? "border-emerald-500/40 bg-emerald-950/20"
+                        : "border-amber-500/40 bg-amber-950/20"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-100">
+                      Independent Database Verification
+                    </span>
+                    <StatusBadge status={activeRun.verification.status} />
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-400">
+                    Invariant: ONE LOGICAL OPERATION MUST CREATE AT MOST{" "}
+                    {activeRun.verification.expected_max_count} RECORD (
+                    {activeRun.verification.invariant})
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded border border-slate-800 bg-[#090b10] p-2.5">
+                      <div className="text-[10px] uppercase text-slate-500">Expected Max</div>
+                      <div className="font-mono text-lg font-bold text-slate-100 tabular-nums">
+                        {activeRun.verification.expected_max_count}
+                      </div>
+                    </div>
+                    <div className="rounded border border-slate-800 bg-[#090b10] p-2.5">
+                      <div className="text-[10px] uppercase text-slate-500">Actual Committed</div>
+                      <div
+                        className={`font-mono text-lg font-bold tabular-nums ${
+                          activeRun.verification.status === "failed"
+                            ? "text-red-400"
+                            : activeRun.verification.status === "passed"
+                              ? "text-emerald-400"
+                              : "text-amber-300"
+                        }`}
+                      >
+                        {activeRun.verification.actual_count}
+                      </div>
+                    </div>
+                    <div className="rounded border border-slate-800 bg-[#090b10] p-2">
+                      <div className="text-[10px] uppercase text-slate-500">Failure Stage</div>
+                      <div className="font-mono text-[11px] text-slate-200 truncate">
+                        {activeRun.verification.failure_stage ?? "none"}
+                      </div>
+                    </div>
+                    <div className="rounded border border-slate-800 bg-[#090b10] p-2">
+                      <div className="text-[10px] uppercase text-slate-500">Duration</div>
+                      <div className="font-mono text-[11px] text-slate-200 tabular-nums">
+                        {activeRun.verification.duration_ms ?? 0} ms
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-200">{activeRun.verification.details}</p>
+                </div>
+              )}
+            </Card>
+
+            {reproResult && (
+              <Card className="border-sky-500/40 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                    Reproduction Results
+                  </h3>
+                  <span className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-200">
+                    {reproResult.reproduction_label}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {reproResult.attempt_runs.map((att) => (
+                    <div
+                      key={att.run_id}
+                      className="flex items-center justify-between rounded border border-slate-800 bg-[#090b10] px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="font-mono text-slate-300">
+                        Attempt {att.attempt} · count={att.actual_count ?? "—"}
+                      </span>
+                      <StatusBadge status={att.status} />
+                    </div>
+                  ))}
+                </div>
+                {reproResult.protected_comparison && (
+                  <div className="rounded border border-emerald-500/30 bg-emerald-950/20 p-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-emerald-300">
+                        Protected Mode Regression Comparison
+                      </span>
+                      <StatusBadge status={reproResult.protected_comparison.status} />
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-300">
+                      Actual count: {reproResult.protected_comparison.actual_count} —{" "}
+                      {reproResult.protected_comparison.details}
+                    </p>
+                  </div>
+                )}
+              </Card>
+            )}
+
             {screenshots.length > 0 && (
-              <section className="rounded-lg border border-slate-800/90 bg-[#0f131c] p-5">
+              <Card className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                    Browser Evidence Snapshots ({screenshots.length})
+                    Screenshots ({screenshots.length})
                   </h3>
                   <button
                     type="button"
                     onClick={() => onNavigate("evidence")}
                     className="text-xs text-sky-400 hover:underline"
                   >
-                    Inspect All Evidence
+                    Zoom / Fullscreen
                   </button>
                 </div>
-                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-1">
                   {screenshots.map((shot) => (
                     <figure
                       key={shot.evidence_id}
@@ -723,7 +742,7 @@ export function ExperimentsPage({
                     </figure>
                   ))}
                 </div>
-              </section>
+              </Card>
             )}
           </>
         )}
