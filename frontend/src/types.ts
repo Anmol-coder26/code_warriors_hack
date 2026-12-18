@@ -16,16 +16,6 @@ export type RunLifecycleStatus =
   | "inconclusive"
   | "error";
 
-export interface WorkflowConfigSummary {
-  workflow_id: string;
-  name: string;
-  description: string;
-  is_reference_fixture: boolean;
-  supported_modes: SandboxMode[];
-  supported_faults: ExperimentName[];
-  default_inputs: Record<string, string | number>;
-}
-
 export type ExperimentName =
   | "baseline_normal"
   | "post_commit_response_loss"
@@ -34,15 +24,73 @@ export type ExperimentName =
   | "repeated_submission"
   | "refresh_during_operation";
 
+export type PageId =
+  | "overview"
+  | "workflows"
+  | "experiments"
+  | "compare"
+  | "investigations"
+  | "history"
+  | "evidence"
+  | "reports"
+  | "settings";
+
 export interface HealthResponse {
   status: string;
   service: string;
-  execution_mode: string;
+  execution_mode: "llm_agent" | "rule_based" | string;
   ai_mode: string;
   ai_enabled: boolean;
   sandbox_base_url: string;
   sandbox_reachable: boolean;
   workflow_count: number;
+}
+
+export interface BrowserStepSpec {
+  action: string;
+  selector: string | null;
+  input_key: string | null;
+  value: string | null;
+  label: string | null;
+}
+
+export interface MutationRequestSpec {
+  method: string;
+  url_pattern_template: string;
+}
+
+export interface BusinessInvariantSpec {
+  invariant_id: string;
+  description: string;
+  expected_min_count: number;
+  expected_max_count: number;
+  subject_label: string;
+}
+
+export interface WorkflowConfig {
+  workflow_id: string;
+  name: string;
+  description: string;
+  is_reference_fixture: boolean;
+  target_url_template: string;
+  allowed_origins: string[];
+  supported_modes: SandboxMode[];
+  default_inputs: Record<string, string | number>;
+  logical_operation_id_selector: string;
+  logical_operation_id_prefix: string;
+  status_container_selector: string;
+  submit_button_selector: string;
+  retry_button_selector: string;
+  prepare_steps: BrowserStepSpec[];
+  mutation_request: MutationRequestSpec;
+  supported_faults: ExperimentName[];
+  oracle_endpoint_template: string;
+  oracle_count_field: string;
+  oracle_records_field: string;
+  business_invariants: BusinessInvariantSpec[];
+  timeout_ms: number;
+  max_permitted_retries: number;
+  cleanup_notes: string;
 }
 
 export interface FaultStrategyMetadata {
@@ -65,7 +113,7 @@ export interface VerificationResult {
   actual_count: number;
   status: VerificationStatus;
   preconditions_met: boolean;
-  failure_stage?: string | null;
+  failure_stage: string | null;
   details: string;
   evidence_ids: string[];
   duration_ms: number | null;
@@ -81,6 +129,17 @@ export interface BugClassification {
   reproduction_conditions: string[];
 }
 
+export interface ReproducibilityAttempt {
+  attempt: number;
+  run_id: string;
+  logical_operation_id: string | null;
+  status: VerificationStatus;
+  actual_count: number | null;
+  expected_max_count: number | null;
+  preconditions_met: boolean;
+  details: string | null;
+}
+
 export interface ReproducibilityResult {
   source_run_id: string;
   workflow_id: string;
@@ -93,8 +152,16 @@ export interface ReproducibilityResult {
   inconclusive_count: number;
   blocked_count: number;
   reproduction_label: string;
-  attempt_runs: Record<string, unknown>[];
-  protected_comparison: Record<string, unknown> | null;
+  attempt_runs: ReproducibilityAttempt[];
+  protected_comparison: {
+    run_id: string;
+    sandbox_mode: SandboxMode;
+    logical_operation_id: string | null;
+    status: VerificationStatus;
+    actual_count: number | null;
+    expected_max_count: number | null;
+    details: string | null;
+  } | null;
 }
 
 export interface RunRecord {
@@ -119,7 +186,7 @@ export interface WorkflowEvent {
   event_id: string;
   run_id: string;
   timestamp: string;
-  phase: string;
+  phase: "setup" | "browser" | "fault" | "oracle" | "verification" | "cleanup" | "error" | string;
   event_type: string;
   message: string;
   data: Record<string, unknown>;
@@ -168,24 +235,39 @@ export interface BugReport {
   suggested_remediation: string[];
 }
 
+export interface AgentToolSpec {
+  name: string;
+  description: string;
+  is_experiment: boolean;
+  args_schema: Record<string, unknown>;
+}
+
+export interface AgentStepRecord {
+  iteration: number;
+  action: string;
+  phase_trace?: string[];
+  plan_step?: string;
+  tool_name?: string;
+  tool_args?: Record<string, unknown>;
+  rationale: string;
+  observation?: Record<string, unknown>;
+  adaptation?: string;
+  result?: Record<string, unknown>;
+  timestamp: string;
+}
+
 export interface AgentSession {
   session_id: string;
   workflow_id?: string;
   sandbox_mode: SandboxMode;
-  execution_mode?: string;
+  execution_mode?: "llm_agent" | "rule_based" | string;
   planner_mode: string;
   ai_enabled: boolean;
+  provider_fallback_reason?: string | null;
+  experiments_executed?: number;
   status: string;
   created_at: string;
   completed_at: string | null;
-  steps: {
-    iteration: number;
-    action: string;
-    tool_name?: string;
-    tool_args?: Record<string, unknown>;
-    rationale: string;
-    result?: Record<string, unknown>;
-    timestamp: string;
-  }[];
+  steps: AgentStepRecord[];
   summary: string | null;
 }
