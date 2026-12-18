@@ -11,16 +11,25 @@ from backend.app.api.routes import build_api_router
 from backend.app.core.config import Settings, get_settings
 from backend.app.database.store import FaultlineStore
 from backend.app.engine.experiments.runner import RunManager
+from backend.app.workflows.registry import WorkflowRegistry
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    workflow_registry: WorkflowRegistry | None = None,
+) -> FastAPI:
     """Create and wire the FAULTLINE FastAPI application."""
     resolved_settings = settings or get_settings()
     store = FaultlineStore(
         db_path=resolved_settings.faultline_db_path,
         artifacts_dir=resolved_settings.faultline_artifacts_dir,
     )
-    run_manager = RunManager(settings=resolved_settings, store=store)
+    resolved_workflows = workflow_registry or WorkflowRegistry()
+    run_manager = RunManager(
+        settings=resolved_settings,
+        store=store,
+        workflow_registry=resolved_workflows,
+    )
     registry = AllowlistedToolRegistry(
         settings=resolved_settings,
         store=store,
@@ -34,10 +43,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     fastapi_app = FastAPI(
         title="FAULTLINE Autonomous Resilience Testing API",
-        version="0.1.0",
+        version="0.2.0",
         description=(
-            "API for executing controlled Playwright fault-injection experiments against the local "
-            "sandbox, retrieving chronological events and evidence, and reading verified bug reports."
+            "API for executing declarative Playwright fault-injection experiments against authorized local "
+            "workflows, measuring reproducibility, inspecting chronological evidence, and exporting classified reports."
         ),
     )
 
@@ -56,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     fastapi_app.state.settings = resolved_settings
     fastapi_app.state.store = store
+    fastapi_app.state.workflow_registry = resolved_workflows
     fastapi_app.state.run_manager = run_manager
     fastapi_app.state.registry = registry
     fastapi_app.state.agent = agent

@@ -5,8 +5,10 @@ import type {
   ExperimentName,
   FaultStrategyMetadata,
   HealthResponse,
+  ReproducibilityResult,
   RunRecord,
   SandboxMode,
+  WorkflowConfigSummary,
   WorkflowEvent,
 } from "./types";
 
@@ -34,6 +36,7 @@ export function reportDownloadUrl(runId: string, format: "json" | "markdown"): s
 
 export const api = {
   getHealth: () => requestJson<HealthResponse>("/api/health"),
+  getWorkflows: () => requestJson<WorkflowConfigSummary[]>("/api/workflows"),
   getExperiments: () => requestJson<FaultStrategyMetadata[]>("/api/experiments"),
   listRuns: () => requestJson<RunRecord[]>("/api/runs?limit=50"),
   getRun: (runId: string) => requestJson<RunRecord>(`/api/runs/${encodeURIComponent(runId)}`),
@@ -44,6 +47,7 @@ export const api = {
   getRunReport: (runId: string) =>
     requestJson<BugReport>(`/api/runs/${encodeURIComponent(runId)}/report?format=json`),
   createRun: (payload: {
+    workflow_id: string;
     sandbox_mode: SandboxMode;
     experiment: ExperimentName;
     item_name: string;
@@ -54,10 +58,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  runAgentInvestigation: (sandboxMode: SandboxMode, maxIterations = 6) =>
+  repeatRun: (runId: string, repeatCount = 3, compareProtected = true) =>
+    requestJson<ReproducibilityResult>(`/api/runs/${encodeURIComponent(runId)}/repeat`, {
+      method: "POST",
+      body: JSON.stringify({ repeat_count: repeatCount, compare_protected: compareProtected }),
+    }),
+  runAgentInvestigation: (workflowId: string, sandboxMode: SandboxMode, maxIterations = 6) =>
     requestJson<AgentSession>("/api/agent/investigate", {
       method: "POST",
-      body: JSON.stringify({ sandbox_mode: sandboxMode, max_iterations: maxIterations }),
+      body: JSON.stringify({
+        workflow_id: workflowId,
+        sandbox_mode: sandboxMode,
+        max_iterations: maxIterations,
+      }),
     }),
   listAgentSessions: () => requestJson<AgentSession[]>("/api/agent/sessions?limit=10"),
   fetchEvidenceJson: async (runId: string, evidenceId: string): Promise<unknown> => {

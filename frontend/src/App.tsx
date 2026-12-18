@@ -7,9 +7,11 @@ import type {
   ExperimentName,
   FaultStrategyMetadata,
   HealthResponse,
+  ReproducibilityResult,
   RunRecord,
   SandboxMode,
   VerificationStatus,
+  WorkflowConfigSummary,
   WorkflowEvent,
 } from "./types";
 
@@ -33,10 +35,12 @@ function statusTone(status: VerificationStatus | string | undefined): string {
 
 export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [workflows, setWorkflows] = useState<WorkflowConfigSummary[]>([]);
   const [experiments, setExperiments] = useState<FaultStrategyMetadata[]>([]);
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
 
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState<string>("ordering_sandbox");
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>("vulnerable");
   const [selectedExperiment, setSelectedExperiment] = useState<ExperimentName>(
     "post_commit_response_loss"
@@ -56,19 +60,23 @@ export default function App() {
   } | null>(null);
 
   const [activeAgentSession, setActiveAgentSession] = useState<AgentSession | null>(null);
+  const [reproResult, setReproResult] = useState<ReproducibilityResult | null>(null);
+  const [isRepeating, setIsRepeating] = useState(false);
   const [isLaunching, setIsLaunching] = useState(false);
   const [isAgentRunning, setIsAgentRunning] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const refreshSidebar = useCallback(async () => {
     try {
-      const [h, exps, runList, sessions] = await Promise.all([
+      const [h, wfs, exps, runList, sessions] = await Promise.all([
         api.getHealth(),
+        api.getWorkflows(),
         api.getExperiments(),
         api.listRuns(),
         api.listAgentSessions(),
       ]);
       setHealth(h);
+      setWorkflows(wfs);
       setExperiments(exps);
       setRuns(runList);
       setAgentSessions(sessions);
@@ -134,8 +142,10 @@ export default function App() {
     setIsLaunching(true);
     setErrorBanner(null);
     setActiveAgentSession(null);
+    setReproResult(null);
     try {
       const created = await api.createRun({
+        workflow_id: selectedWorkflowId,
         sandbox_mode: sandboxMode,
         experiment: selectedExperiment,
         item_name: itemName,
@@ -152,11 +162,26 @@ export default function App() {
     }
   };
 
+  const handleRepeatRun = async () => {
+    if (!activeRun) return;
+    setIsRepeating(true);
+    setErrorBanner(null);
+    try {
+      const res = await api.repeatRun(activeRun.run_id, 3, true);
+      setReproResult(res);
+      await refreshSidebar();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Repeat execution failed");
+    } finally {
+      setIsRepeating(false);
+    }
+  };
+
   const handleRunAgent = async () => {
     setIsAgentRunning(true);
     setErrorBanner(null);
     try {
-      const session = await api.runAgentInvestigation(sandboxMode, 6);
+      const session = await api.runAgentInvestigation(selectedWorkflowId, sandboxMode, 6);
       setActiveAgentSession(session);
       await refreshSidebar();
       // Auto-select the latest run produced by the agent if present
@@ -238,6 +263,31 @@ export default function App() {
             </h2>
 
             <div className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="workflow-select"
+                  className="mb-1.5 block text-xs font-medium text-slate-400"
+                >
+                  Target Workflow Fixture
+                </label>
+                <select
+                  id="workflow-select"
+                  value={selectedWorkflowId}
+                  onChange={(e) => setSelectedWorkflowId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+                >
+                  {workflows.length === 0 ? (
+                    <option value="ordering_sandbox">Reference Ordering Sandbox</option>
+                  ) : (
+                    workflows.map((wf) => (
+                      <option key={wf.workflow_id} value={wf.workflow_id}>
+                        {wf.name} ({wf.workflow_id})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-400">
                   Authorized Sandbox Mode
@@ -508,7 +558,15 @@ export default function App() {
                   </div>
 
                   {report && (
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={isRepeating}
+                        onClick={() => void handleRepeatRun()}
+                        className="rounded border border-sky-500/50 bg-sky-950/50 px-3 py-1.5 text-xs font-medium text-sky-200 hover:border-sky-400 disabled:opacity-50"
+                      >
+                        {isRepeating ? "Repeating 3x..." : "Repeat 3x & Compare Protected"}
+                      </button>
                       <a
                         href={reportDownloadUrl(activeRun.run_id, "json")}
                         download={`faultline-${activeRun.run_id}.json`}
@@ -564,6 +622,27 @@ export default function App() {
                   </p>
                 )}
               </div>
+
+              {/* Reproducibility & Protected Regression Comparison */}
+              {reproResult && (
+                <div className="rounded-xl border border-sky-500/40 bg-[#0f172a] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold uppercase tracking-wider text-sky-300">
+                      Reproducibility Verification
+                    </h3>
+                    <span className="font-mono text-xs text-slate-200">
+                      {reproResult.reproduction_label}
+                    </span>
+                  </div>
+                  {reproResult.protected_comparison && (
+                    <p className="mt-2 text-xs text-emerald-300">
+                      Protected comparison ({String(reproResult.protected_comparison.run_id)}): status=
+                      {String(reproResult.protected_comparison.status)} | actual_count=
+                      {String(reproResult.protected_comparison.actual_count)}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Screenshots */}
               <div className="rounded-xl border border-slate-800 bg-[#0f172a] p-5">
@@ -664,7 +743,18 @@ export default function App() {
                       {report.bug_reproduced ? "BUG REPRODUCED" : "INVARIANT PRESERVED"}
                     </span>
                   </div>
-                  <p className="mt-3 text-sm text-slate-200">{report.summary}</p>
+                  <p className="mt-3 text-sm text-slate-200">{report.verified_finding || report.summary}</p>
+                  {report.classification && (
+                    <div className="mt-3 rounded border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
+                      <span className="font-mono text-slate-200">
+                        Severity: {report.classification.severity.toUpperCase()} | Categories:{" "}
+                        {report.classification.categories.join(", ") || "none"}
+                      </span>
+                      <div className="mt-1 text-slate-400">
+                        {report.classification.severity_rationale}
+                      </div>
+                    </div>
+                  )}
                   <div className="mt-4 grid gap-4 md:grid-cols-2">
                     <div>
                       <h4 className="text-xs font-semibold uppercase text-slate-400">
